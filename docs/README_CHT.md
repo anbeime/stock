@@ -25,8 +25,9 @@
 ## 🖥️ 產品預覽
 
 <p align="center">
-  <video src="assets/topgo-workbench-demo.mp4" controls muted playsinline width="720" poster="assets/sample.png"></video>
+  <a href="assets/topgo-workbench-demo.mp4"><img src="assets/topgo-workbench-preview.gif" alt="TOPGO 工作台演示" width="720"></a>
 </p>
+<p align="center"><a href="assets/topgo-workbench-demo.mp4">▶ 觀看完整影片（13s）</a></p>
 
 ## ✨ 功能特性
 

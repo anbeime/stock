@@ -25,8 +25,9 @@ English | [简体中文](../README.md) | [繁體中文](README_CHT.md)
 ## 🖥️ Product Preview
 
 <p align="center">
-  <video src="assets/topgo-workbench-demo.mp4" controls muted playsinline width="720" poster="assets/sample.png"></video>
+  <a href="assets/topgo-workbench-demo.mp4"><img src="assets/topgo-workbench-preview.gif" alt="TOPGO workspace demo" width="720"></a>
 </p>
+<p align="center"><a href="assets/topgo-workbench-demo.mp4">▶ Watch full video (13s)</a></p>
 
 ## ✨ Key Features
 
