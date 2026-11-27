@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Activity, Clock3, Cpu, Database, Gauge, RefreshCw } from 'lucide-react';
+import { Activity, Clock3, Cpu, Database, Gauge, RefreshCw, Wallet } from 'lucide-react';
 import { usageApi, type UsageDashboard, type UsageModelBreakdown, type UsagePeriod } from '../api/usage';
 import type { ParsedApiError } from '../api/error';
 import { ApiErrorAlert, AppPage, Card, EmptyState, PageHeader, StatCard } from '../components/common';
@@ -105,6 +105,8 @@ const TokenUsagePage: React.FC = () => {
   const [dashboard, setDashboard] = useState<UsageDashboard | null>(null);
   const [error, setError] = useState<ParsedApiError | null>(null);
   const [loading, setLoading] = useState(true);
+  // 预留变现入口：充值/会员通道尚未开放，按钮只展示提示，不发起任何支付请求。
+  const [rechargeNotice, setRechargeNotice] = useState(false);
   const requestSeqRef = useRef(0);
 
   const loadDashboard = useCallback(async () => {
@@ -176,9 +178,29 @@ const TokenUsagePage: React.FC = () => {
                 <RefreshCw className={cn('h-4 w-4', loading ? 'animate-spin' : '')} />
                 {t('usage.refresh')}
               </button>
+              <button
+                type="button"
+                className="btn-primary inline-flex items-center gap-2"
+                onClick={() => setRechargeNotice((prev) => !prev)}
+              >
+                <Wallet className="h-4 w-4" />
+                {t('usage.recharge')}
+              </button>
             </div>
           )}
         />
+
+        {rechargeNotice ? (
+          <Card className="border-amber-500/40 bg-amber-500/5">
+            <div className="flex items-start gap-3 p-1">
+              <Wallet className="mt-0.5 h-5 w-5 shrink-0 text-amber-500" />
+              <div>
+                <p className="font-medium text-foreground">{t('usage.rechargeTitle')}</p>
+                <p className="mt-1 text-sm text-secondary-text">{t('usage.rechargeDescription')}</p>
+              </div>
+            </div>
+          </Card>
+        ) : null}
 
         {error ? <ApiErrorAlert error={error} actionLabel={t('common.retry')} onAction={() => void loadDashboard()} /> : null}
 

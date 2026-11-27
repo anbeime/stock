@@ -224,6 +224,34 @@ python main.py --webui-only
 
 Visit `http://127.0.0.1:8000`. Authentication, smart import, autocomplete, report copying, and cloud-server access are documented in [Local WebUI Management](./full-guide_EN.md#local-webui-management-interface).
 
+### Page Directory
+
+| Page | Path | What it does |
+|------|------|------|
+| Home | `/` | Stock analysis and history-report workspace |
+| Ask | `/chat` | Multi-turn strategy Q&A agent with 15 built-in strategies |
+| Portfolio | `/portfolio` | Portfolio snapshots, manual entries, and risk analysis |
+| AI Signals | `/decision-signals` | AI recommendations, risks, and watch conditions |
+| Screening | `/screening` | Strategy screening and hot-theme ranking |
+| Data center | `/data` | Provider capabilities, quality, and routing priorities |
+| Workbench | `/workbench` | TOPGO quant workbench with task orchestration |
+| Backtest | `/backtest` | Backtest jobs and result review |
+| Alerts | `/alerts` | Alert rules, triggers, and notification attempts |
+| Quant | `/quant` | K-line quick view, TDX main-chart indicators, buy/sell marks |
+| K-line | `/kline/:code` | Shareable per-stock K-line page (with live intraday bar) |
+| Usage | `/usage` | Token usage dashboard with a reserved recharge entry |
+| Settings | `/settings` | Configuration management |
+
+### 💎 Token Billing & Recharge (Reserved)
+
+The current version is **completely free for self-hosting**.
+
+- **Usage monitoring is live**: `/usage` tracks LLM call counts, Prompt/Completion token consumption, and per-model breakdowns by day/month/all-time
+- **Recharge entry reserved**: the Usage page provides a "Recharge Tokens" button showing the rollout status; cloud token plans and membership billing are in preparation
+- **Metered API (reserved)**: an OpenAI-compatible, token-metered API gateway for integrators is planned
+
+> In self-hosted mode, LLM keys and market-data tokens are user-supplied; the project performs no cloud forwarding or billing.
+
 ## 🤖 Agent Strategy Chat
 
 After configuring any available AI API key, the Web `/chat` page can use strategy chat. Set `AGENT_MODE=false` only if you want to disable it explicitly.
