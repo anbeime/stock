@@ -60,6 +60,8 @@ DSA_SCREENING_HOTSPOT_DETAIL_CACHE_TTL_SECONDS = 30 * 60
 DSA_SCREENING_HOTSPOT_EVENT_SUMMARY_MAX_CHARS = 90
 DSA_SCREENING_WHY_NOW_MAX_AGE_DAYS = 30
 DSA_SCREENING_HOTSPOT_PREFETCH_DETAIL_COUNT = 8
+# Keep the per-source budget short: a 20s experiment made one manual refresh
+# hang >220s on flaky EastMoney endpoints without improving freshness.
 DSA_SCREENING_HOTSPOT_CALL_TIMEOUT_SECONDS = 8
 DSA_SCREENING_HOTSPOT_SEARCH_TIMEOUT_SECONDS = 12
 DSA_SCREENING_HOTSPOT_UNAVAILABLE_CODE = "eastmoney_hotspot_unavailable"
@@ -630,7 +632,10 @@ def _enrich_hotspot_rows_from_provider(rows: List[Any], provider: Any, *, top: i
             "theme_group",
         ):
             camel_key = _snake_to_camel(key)
-            if item.get(key) in (None, "", [], {}) and item.get(camel_key) in (None, "", [], {}):
+            # 0 is a real-but-missing marker for observations: discovery has no
+            # cross-day history file, while the provider has live event counts.
+            is_empty = not item.get(key)
+            if is_empty and not item.get(camel_key):
                 value = provider_item.get(key)
                 if value not in (None, "", [], {}):
                     item[key] = value
@@ -692,6 +697,18 @@ def _write_screening_hotspot_cache(payload: Dict[str, Any]) -> None:
             ),
             encoding="utf-8",
         )
+        # Feed cross-day history: persistence/trend were previously derived
+        # only from a single snapshot's event count (no history file existed).
+        append_history = getattr(screening_hotspot, "append_hotspot_history", None)
+        if callable(append_history):
+            try:
+                append_history(
+                    _screening_hotspot_history_path(),
+                    current_hotspots,
+                    generated_at=cached_at,
+                )
+            except Exception as exc:
+                logger.warning("Failed to append Screening hotspot history: %s", exc)
     except Exception as exc:
         logger.warning("Failed to write Screening hotspot cache to %s: %s", cache_path, exc)
 
@@ -2133,6 +2150,9 @@ class DsaEastMoneyHotspotProvider:
         self._board_changes_frame_cache: Any = None
         self._constituent_cache: Dict[Tuple[str, str], Any] = {}
         self._session = requests.Session()
+        # HTTP_PROXY hijacks push2.eastmoney.com and silently downgrades
+        # constituents to related-group/fallback rows (wrong counts + leaders).
+        self._session.trust_env = False
         self._request_lock = threading.RLock()
         self._last_request_ts = 0.0
         self._min_request_interval = 0.25
@@ -2791,7 +2811,44 @@ class DsaEastMoneyHotspotProvider:
             if _env_text(row.get("项目"))
         }
 
+    def _fetch_board_codes(self, source: str) -> Dict[str, str]:
+        """Board name -> EastMoney board code, via the no-proxy session."""
+        cache_attr = "_concept_board_codes" if source == "concept" else "_industry_board_codes"
+        cached = getattr(self, cache_attr, None)
+        if isinstance(cached, dict):
+            return cached
+        fs = "m:90 t:3 f:!50" if source == "concept" else "m:90 t:2 f:!50"
+        headers = {"User-Agent": "Mozilla/5.0", "Accept": "application/json,text/plain,*/*"}
+        mapping: Dict[str, str] = {}
+        # push2 caps pz at 100 despite a larger request; paginate to cover all
+        # concepts (previous 100-row slice was missing 财税数字化/华为欧拉/...).
+        page = 1
+        try:
+            while page <= 30:
+                params = dict(self._COMMON_PARAMS)
+                params.update({"pn": str(page), "pz": "100", "fs": fs, "fields": "f3,f12,f14"})
+                response = self._eastmoney_get(self._BASE_URL, params=params, headers=headers)
+                response.raise_for_status()
+                payload = response.json()
+                data = (payload.get("data") or {}) if isinstance(payload, dict) else {}
+                rows = data.get("diff") or []
+                for row in rows:
+                    name = _env_text(row.get("f14"))
+                    code = _env_text(row.get("f12"))
+                    if name and code:
+                        mapping[name] = code
+                total = int(_safe_float(data.get("total")) or 0)
+                if not rows or (total and len(mapping) >= total) or len(rows) < 100:
+                    break
+                page += 1
+        except Exception as exc:
+            # Keep any partial mapping; constituent callers fall back cleanly.
+            logger.warning("Screening board-code lookup failed for %s: %s", source, exc)
+        setattr(self, cache_attr, mapping)
+        return mapping
+
     def _fetch_eastmoney_constituents(self, topic: str, *, source: str) -> Any:
+        """AkShare first (bounded process), direct no-proxy push2 as fallback."""
         import akshare as ak
         from data_provider.akshare_fetcher import _akshare_call_with_timeout
 
@@ -2800,12 +2857,64 @@ class DsaEastMoneyHotspotProvider:
             if source == "industry"
             else ak.stock_board_concept_cons_em
         )
-        return _akshare_call_with_timeout(
-            fetch,
-            symbol=topic,
-            timeout=self._akshare_timeout_seconds(),
-            call_name=f"screening.{fetch.__name__}",
+        try:
+            frame = _akshare_call_with_timeout(
+                fetch,
+                symbol=topic,
+                timeout=self._akshare_timeout_seconds(),
+                call_name=f"screening.{fetch.__name__}",
+            )
+            if frame is not None and not getattr(frame, "empty", True):
+                frame = frame.copy()
+                frame["source"] = f"eastmoney.{source}_constituents"
+                frame["fallback_used"] = False
+                return frame
+        except TimeoutError:
+            # Callers rely on the bounded-process timeout contract.
+            raise
+        except Exception as exc:
+            logger.warning("Screening AkShare %s constituents failed for %s: %s", source, topic, exc)
+        return self._fetch_eastmoney_constituents_http(topic, source=source)
+
+    def _fetch_eastmoney_constituents_http(self, topic: str, *, source: str) -> Any:
+        """Live board constituents via push2 clist, bypassing the environment proxy."""
+        import pandas as pd
+
+        codes = self._fetch_board_codes(source)
+        board_code = codes.get(topic) or ""
+        if not board_code:
+            for name, code in codes.items():
+                if topic in name or name in topic:
+                    board_code = code
+                    break
+        if not board_code:
+            return pd.DataFrame()
+        params = dict(self._COMMON_PARAMS)
+        params.update({"pz": "1000", "fs": f"b:{board_code}", "fields": "f2,f3,f6,f12,f14"})
+        response = self._eastmoney_get(
+            self._BASE_URL,
+            params=params,
+            headers={"User-Agent": "Mozilla/5.0", "Accept": "application/json,text/plain,*/*"},
         )
+        response.raise_for_status()
+        payload = response.json()
+        rows = ((payload.get("data") or {}).get("diff") or []) if isinstance(payload, dict) else []
+        records = []
+        for row in rows:
+            code = _env_text(row.get("f12"))
+            name = _env_text(row.get("f14"))
+            if not code:
+                continue
+            records.append({
+                "code": code,
+                "name": name,
+                "price": self._safe_float(row.get("f2")),
+                "change_pct": self._safe_float(row.get("f3")),
+                "amount": self._safe_float(row.get("f6")),
+                "source": f"eastmoney.{source}_constituents",
+                "fallback_used": False,
+            })
+        return pd.DataFrame(records)
 
     def _fetch_ths_constituents(self, topic: str) -> Any:
         import pandas as pd
@@ -2885,6 +2994,8 @@ class DsaEastMoneyHotspotProvider:
             "name": name,
             "change_pct": None,
             "hot_stock_score": 60.0,
+            "source": "eastmoney_board_change.fallback",
+            "fallback_used": True,
         }])
 
     def _related_hotspot_constituents(self, topic: str) -> Any:
@@ -2921,6 +3032,7 @@ class DsaEastMoneyHotspotProvider:
                 "role": f"{group}活跃股",
                 "hot_stock_score": 35.0,
                 "source": "eastmoney_board_change.related_group",
+                "fallback_used": True,
             })
             if len(rows) >= 12:
                 break

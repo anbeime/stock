@@ -348,10 +348,20 @@ def discover_hotspots(
         topic = row["topic"]
         trend = trends.get(topic, {})
         latest_score = _safe_float(trend.get("board_heat_latest_score"))
-        trend_score = _safe_float(trend.get("board_heat_trend_score"))
-        persistence_score = _safe_float(trend.get("board_heat_persistence_score"))
+        trend_score = _safe_float(trend.get("board_heat_trend_score")) or row.get("trend_score")
+        persistence_score = (
+            _safe_float(trend.get("board_heat_persistence_score"))
+            or row.get("persistence_score")
+        )
         cooling_score = _safe_float(trend.get("board_heat_cooling_score"))
-        observations = int(_safe_float(trend.get("board_heat_observations")) or 0)
+        # No cross-day history file in this deployment: carry the live intraday
+        # event count instead of reporting a misleading 0.
+        observations = int(
+            _safe_float(trend.get("board_heat_observations"))
+            or row.get("event_count")
+            or row.get("observations")
+            or 0
+        )
         state = _safe_text(trend.get("board_heat_state"))
         heat_score = latest_score if latest_score is not None else float(row["heat_score"])
         stage = classify_hotspot_stage(
@@ -879,12 +889,19 @@ def _normalize_board_rows(frame: pd.DataFrame, *, source: str) -> list[dict[str,
             rank = float(idx + 1)
         change_pct = _safe_float(_row_value(row, ["change_pct", "涨跌幅", "涨幅"]))
         heat_score = compute_hotspot_heat_score(change_pct, rank)
+        event_count = int(_safe_float(_row_value(
+            row, ["event_count", "observations", "板块异动总次数"]
+        )) or 0)
         rows.append({
             "topic": topic,
             "source": source,
             "rank": int(rank) if rank is not None else None,
             "change_pct": change_pct,
             "heat_score": heat_score,
+            "event_count": event_count,
+            "observations": event_count,
+            "trend_score": _safe_float(_row_value(row, ["trend_score"])),
+            "persistence_score": _safe_float(_row_value(row, ["persistence_score"])),
         })
     return rows
 
@@ -950,7 +967,8 @@ def _load_scored_constituents(
     for stock in stocks:
         stock.source = stock.source or stock_source
         stock.source_confidence = stock.source_confidence if stock.source_confidence is not None else 1.0
-        stock.fallback_used = False
+        # fallback_used is carried from the frame; do not relabel fallback rows
+        # as live constituents (that produced fake leaders/counts on 2026-11-27).
     return stocks
 
 
@@ -978,6 +996,8 @@ def _normalize_stock_rows(frame: pd.DataFrame) -> list[HotspotStock]:
             is_limit_up=_safe_bool(_row_value(row, ["is_limit_up", "涨停", "是否涨停"])) or (change_pct or 0) >= 9.8,
             active_days=int(_safe_float(_row_value(row, ["active_days", "连续活跃", "活跃天数"])) or 0),
             evidence_count=int(_safe_float(_row_value(row, ["evidence_count", "证据数", "线索数"])) or 0),
+            source=_safe_text(_row_value(row, ["source"])),
+            fallback_used=_safe_bool(_row_value(row, ["fallback_used"])),
         )
         stock.hot_stock_score = score_hotspot_stock(asdict(stock))
         stocks.append(stock)

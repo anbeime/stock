@@ -20,9 +20,11 @@ Antinet 量化融合后端 —— 自包含 FastAPI router。
   最终对外为 /api/v1/quant/*（与 TOPGO 现有 /api/v1/decision-signals 同级）。
 """
 import os
+import re
 import glob
 import csv
 import json
+import logging
 import shutil
 import subprocess
 import sqlite3
@@ -58,6 +60,7 @@ ANTINET_SIGNALS_DIR = os.environ.get("TOPGO_ANTINET_SIGNALS_DIR") or r"C:\F\anti
 #   灌进 TOPGO 真后端时绝不挂载，否则会遮蔽真实现（Starlette 先注册先匹配）。
 quant_router = APIRouter()
 compat_router = APIRouter()
+logger = logging.getLogger(__name__)
 
 
 # ---- TOPGO 前端启动兼容桩 ----
@@ -449,12 +452,17 @@ def get_sector_board() -> Dict[str, Any]:
     每类含涨幅榜/跌幅榜 top + 领涨股，60 秒缓存，失败返回 ok:false 不编造。"""
     try:
         import importlib.util
-        mod_path = os.path.join(DUAL_ENERGY_DIR, "sector_board.py")
-        spec = importlib.util.spec_from_file_location("_sector_board", mod_path)
-        if spec is None or spec.loader is None:
-            return {"ok": False, "error": "sector_board module not loadable"}
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
+        # 模块常驻 sys.modules：每次 exec_module 都会新建 _cache，60s 缓存形同虚设，
+        # 页面多个组件各自请求会连发 8 次 push2，触发东财 RemoteDisconnected。
+        mod = sys.modules.get("_sector_board")
+        if mod is None:
+            mod_path = os.path.join(DUAL_ENERGY_DIR, "sector_board.py")
+            spec = importlib.util.spec_from_file_location("_sector_board", mod_path)
+            if spec is None or spec.loader is None:
+                return {"ok": False, "error": "sector_board module not loadable"}
+            mod = importlib.util.module_from_spec(spec)
+            sys.modules["_sector_board"] = mod
+            spec.loader.exec_module(mod)
         return mod.get_sector_snapshot()
     except Exception as e:
         return {"ok": False, "error": f"{type(e).__name__}: {str(e)[:160]}"}
@@ -546,18 +554,29 @@ def push_qmt(req: PushRequest) -> Dict[str, Any]:
         except Exception as e:
             log.append("production_signal ERR: %s" % e)
 
+    appended = 0
     try:
         r2 = subprocess.run(
             [VENV_PY, os.path.join(DUAL_ENERGY_DIR, "sign_txt_adapter.py")],
             cwd=DUAL_ENERGY_DIR, capture_output=True, text=True, timeout=120,
         )
         log.append("sign_txt_adapter exit=%d" % r2.returncode)
+        # 只认适配器的真实写入回执；0 入选时它直接 return，不写 sign.txt。
+        m = re.search(r"已 append\s+(\d+)\s+条", r2.stdout or "")
+        appended = int(m.group(1)) if m else 0
         if r2.returncode != 0:
             log.append((r2.stderr or r2.stdout)[-600:])
     except Exception as e:
         log.append("sign_txt_adapter ERR: %s" % e)
 
     csvp, _, asof = _latest_signal_file()
+    tech_count = 0
+    if csvp:
+        try:
+            with open(csvp, encoding="utf-8-sig", newline="") as f:
+                tech_count = sum(1 for _ in csv.DictReader(f))
+        except OSError:
+            tech_count = 0
     if csvp and os.path.isdir(ANTINET_SIGNALS_DIR):
         try:
             shutil.copy2(csvp, os.path.join(ANTINET_SIGNALS_DIR,
@@ -575,11 +594,20 @@ def push_qmt(req: PushRequest) -> Dict[str, Any]:
             with open(SIGN_TXT, "rb") as f:
                 raw = f.read().decode("gbk", errors="replace")
             lines = [l for l in raw.split("\n") if l.strip()]
+            # 只回显真正由本桥写入的买入信号；不得拿实时预警程序的
+            # 三金/强势狙击/逃顶/强K红末行冒充"已推送"。
             ql = [l for l in lines if "擒龙" in l]
-            last_line = ql[-1] if ql else (lines[-1] if lines else "")
+            last_line = ql[-1] if ql else ""
         except Exception:
             last_line = ""
-    return {"ok": True, "as_of": asof, "log": log, "last_sign_line": last_line}
+    return {
+        "ok": True,
+        "as_of": asof,
+        "log": log,
+        "last_sign_line": last_line,
+        "tech_signal_count": tech_count,
+        "appended": appended,
+    }
 
 
 def _ma(values: List[float], window: int) -> List[Optional[float]]:
@@ -635,6 +663,40 @@ def get_chart(code: str, days: int = 120) -> Dict[str, Any]:
         return {"ok": True, "code": code, "name": (hist or {}).get("stock_name"),
                 "candles": [], "marks": [], "ma": {}, "levels": None,
                 "note": "无 K 线数据（非交易日或数据源未覆盖）"}
+
+    # 1b) 补当日实时 bar：Tushare 日线盘后延迟更新（今日 bar 可能缺到晚上），
+    #     用实时行情补一根今日 bar，避免「K 线不实时」观感。
+    #     - 仅当历史最后一根 < 今日 且 实时行情有开盘价/现价 时补
+    #     - volume 单位源间不一（股 vs 手）：用 amount/均价 反推校准
+    try:
+        import datetime as _dt
+        today = _dt.date.today().isoformat()
+        if candles[-1]["date"] < today:
+            from data_provider.base import DataFetcherManager
+            q = DataFetcherManager().get_realtime_quote(code)
+            if q is not None and getattr(q, "open_price", None) and getattr(q, "price", None):
+                q_close = float(q.price)
+                q_open = float(q.open_price)
+                q_high = max(float(q.high or 0), q_close, q_open)
+                q_low = min(float(q.low or 0) or q_close, q_close, q_open)
+                q_amount = float(getattr(q, "amount", 0) or 0)
+                q_vol = float(getattr(q, "volume", 0) or 0)
+                # 启发式校准：amount/均价 反推真实成交量（股）
+                avg_px = (q_open + q_high + q_low + q_close) / 4 or q_close
+                est_vol = q_amount / avg_px if avg_px > 0 else 0
+                if est_vol > 0:
+                    if abs(q_vol * 100 - est_vol) / est_vol < 0.25:
+                        q_vol = q_vol * 100  # 源给的是手
+                    elif abs(q_vol - est_vol) / est_vol >= 0.25:
+                        q_vol = est_vol  # 不可信，直接用成交额反推
+                candles.append({
+                    "date": today,
+                    "open": q_open, "high": q_high, "low": q_low,
+                    "close": q_close, "volume": q_vol if q_vol > 0 else None,
+                    "intraday": True,
+                })
+    except Exception as _e:  # 实时源失败不影响历史 K 线
+        logger.warning("quant chart intraday bar append failed for %s: %s", code, _e)
 
     dates = [c["date"] for c in candles]
     closes = [c["close"] for c in candles]
@@ -761,6 +823,57 @@ def get_chart(code: str, days: int = 120) -> Dict[str, Any]:
             "as_of": dates[-1], "count": len(candles),
             "candles": candles, "ma": ma, "marks": marks, "levels": levels,
             "overlay": overlay, "subchart": subchart}
+
+
+class DafenBacktestRequest(BaseModel):
+    codes: Optional[List[str]] = None          # 为空=本地日线池全部
+    start: Optional[str] = None
+    end: Optional[str] = None
+    hold_days: int = 10
+    stop: float = -0.08
+    exit_mode: str = "fixed"                    # roll=动能连降2日 / fixed=仅止损到期
+    signal_mode: str = "trade"                  # trade/fen5/cx/yinhe/zqgl/dafen，默认 trade=出价格位置
+
+
+@quant_router.post("/quant/dafen-backtest")
+def dafen_backtest(req: DafenBacktestRequest):
+    """通达信「出价格位置即买入」策略回测。
+
+    默认 signal_mode=trade：只取公式的「交易区间」分支（用户 2026-11-25 明确口径）。
+    signal_mode=dafen 保留 DRAWTEXT 的四分支并集做对照，不作为默认口径。
+    返回真实本地日线回测结果，并在 limitations 中逐条披露不可复现项。
+    """
+    if req.hold_days < 1 or req.hold_days > 120:
+        raise HTTPException(status_code=400, detail="hold_days 需在 1~120 之间")
+    if req.stop <= -0.5 or req.stop >= 0:
+        raise HTTPException(status_code=400, detail="stop 需在 -0.5~0 之间")
+    if req.exit_mode not in ("roll", "fixed"):
+        raise HTTPException(status_code=400, detail="exit_mode 仅支持 roll / fixed")
+    if req.signal_mode not in ("trade", "fen5", "cx", "yinhe", "zqgl", "dafen"):
+        raise HTTPException(status_code=400, detail="signal_mode 仅支持 trade / fen5 / cx / yinhe / zqgl / dafen")
+    codes = [str(x).strip() for x in (req.codes or []) if str(x).strip()]
+    if codes and any(not re.fullmatch(r"\d{6}", x) for x in codes):
+        raise HTTPException(status_code=400, detail="codes 必须是 6 位股票代码")
+    try:
+        import importlib.util as _ilu
+        _p = os.path.join(DUAL_ENERGY_DIR, "tdx_dafen_strategy.py")
+        _key = "_tdx_dafen_strategy"
+        mod = sys.modules.get(_key)
+        if mod is None:
+            spec = _ilu.spec_from_file_location(_key, _p)
+            if not spec or not spec.loader:
+                raise RuntimeError("策略模块加载失败")
+            mod = _ilu.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            sys.modules[_key] = mod
+        return mod.run_backtest(codes=codes or None, start=req.start, end=req.end,
+                                hold_days=req.hold_days, stop=req.stop,
+                                exit_mode=req.exit_mode, signal_mode=req.signal_mode)
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.exception("dafen backtest failed")
+        raise HTTPException(status_code=500, detail={"error": "backtest_failed", "message": str(e)})
 
 
 # ---- 组合 router：独立轻量启动器（quant_server.py）用 ----

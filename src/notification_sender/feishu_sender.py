@@ -17,7 +17,7 @@ import threading
 import time
 import uuid as uuid_mod
 from pathlib import Path
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 import requests
 
@@ -29,6 +29,7 @@ from src.formatters import (
     format_feishu_markdown,
     strip_hidden_markdown_metadata,
 )
+from src.notification_sender.kline_image import FeishuKlineImages
 
 logger = logging.getLogger(__name__)
 
@@ -128,6 +129,18 @@ class FeishuSender:
 
         self._app_client: Any = _NO_CLIENT
         self._app_client_lock = threading.Lock()
+
+        # 股票 K 线配图：默认开启，失败自动降级为纯文本；FEISHU_KLINE_IMAGE=0 可关。
+        raw_kline = getattr(config, "feishu_kline_image", None)
+        if raw_kline is None:
+            raw_kline = os.getenv("FEISHU_KLINE_IMAGE", "1")
+        self._feishu_kline_image = str(raw_kline).strip().lower() not in (
+            "0", "false", "no", "off")
+        try:
+            raw_max = getattr(config, "feishu_kline_max", None) or os.getenv("FEISHU_KLINE_MAX", "4")
+            self._feishu_kline_max = max(1, min(6, int(raw_max)))
+        except (TypeError, ValueError):
+            self._feishu_kline_max = 4
 
     # ------------------------------------------------------------------
     # Shared helpers
@@ -235,15 +248,27 @@ class FeishuSender:
         formatted = format_feishu_markdown(content)
         content_bytes = len(formatted.encode("utf-8"))
 
+        # K 线配图在文本发送前生成并上传；任何异常都降级，不阻断原推送。
+        image_keys: List[str] = []
+        if self._feishu_kline_image and self._feishu_app_id and self._feishu_app_secret:
+            try:
+                image_keys = FeishuKlineImages(
+                    client, self._feishu_app_id, self._feishu_app_secret,
+                    self._feishu_domain,
+                ).attach(content, max_images=self._feishu_kline_max)
+            except Exception as e:
+                logger.warning("K线配图跳过: %s: %s", type(e).__name__, e)
+
         if content_bytes > self._feishu_max_bytes:
             logger.info(
                 "App Bot 消息超长 (%d 字节)，将分批发送", content_bytes
             )
-            return self._app_send_chunked(client, formatted)
+            return self._app_send_chunked(client, formatted, image_keys=image_keys)
 
-        return self._app_send_once(client, formatted)
+        return self._app_send_once(client, formatted, image_keys=image_keys)
 
-    def _app_send_chunked(self, client: Any, content: str) -> bool:
+    def _app_send_chunked(self, client: Any, content: str,
+                          image_keys: Optional[List[str]] = None) -> bool:
         """Chunk and send long content through App Bot."""
         try:
             chunks = chunk_content_by_max_bytes(
@@ -255,7 +280,9 @@ class FeishuSender:
 
         success = True
         for i, chunk in enumerate(chunks):
-            ok = self._app_send_once(client, chunk)
+            # K 线图只跟第一片，避免多图重复、消息过长
+            ok = self._app_send_once(client, chunk,
+                                     image_keys=image_keys if i == 0 else None)
             if not ok:
                 logger.error("App Bot 第 %d/%d 批发送失败", i + 1, len(chunks))
                 success = False
@@ -263,21 +290,32 @@ class FeishuSender:
                 time.sleep(1)
         return success
 
-    def _app_send_once(self, client: Any, content: str) -> bool:
+    def _app_send_once(self, client: Any, content: str,
+                       image_keys: Optional[List[str]] = None) -> bool:
         """Single-shot send via App Bot with card-first / text-fallback.
 
-        Content received here has already been through ``format_feishu_markdown``
-        which converts all Markdown constructs to ``lark_md``-compatible format.
-        The interactive card uses ``tag: lark_md`` for rendering.
+        K 线图以原生 image 消息紧随文本发出（本租户卡片不支持 image 块，
+        err 11310）；图片发送失败不影响文本推送结果。
         """
         card_payload = json.dumps(self._build_card_body(content), ensure_ascii=False)
 
         if self._app_send_raw(client, "interactive", card_payload):
+            self._send_kline_images(client, image_keys)
             return True
 
         # Fallback to plain text.
         text_payload = json.dumps({"text": content}, ensure_ascii=False)
-        return self._app_send_raw(client, "text", text_payload)
+        ok = self._app_send_raw(client, "text", text_payload)
+        if ok:
+            self._send_kline_images(client, image_keys)
+        return ok
+
+    def _send_kline_images(self, client: Any, image_keys: Optional[List[str]]) -> None:
+        """逐张发送已上传的 K 线图；失败只记日志，不改变推送成功状态。"""
+        for key in image_keys or []:
+            payload = json.dumps({"image_key": key}, ensure_ascii=False)
+            if not self._app_send_raw(client, "image", payload):
+                logger.warning("K线图消息发送失败: image_key=%s", str(key)[:24])
 
     def _app_send_raw(self, client: Any, msg_type: str, content_json: str) -> bool:
         """Low-level send via lark-oapi SDK with retry and idempotency UUID.

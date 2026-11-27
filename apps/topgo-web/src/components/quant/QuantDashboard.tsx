@@ -5,6 +5,7 @@ import { TrendingUp, RefreshCw, Send, CheckCircle2, Flame, LayoutGrid, ExternalL
 import { AppPage, PageHeader, Card, ApiErrorAlert, InlineAlert, Collapsible } from '../common';
 import { DragonBoardPanel } from './DragonBoardPanel';
 import { SectorBoardPanel } from './SectorBoardPanel';
+import { DafenBacktestPanel } from './DafenBacktestPanel';
 import { SectorLeaderBadge, LEADER_ROW_CLASS } from './SectorLeaderBadge';
 import { useSectorLeaders, leaderInfoFor, type SectorLeaderMap } from '../../hooks/useSectorLeaders';
 import { KlineChart } from './KlineChart';
@@ -116,7 +117,10 @@ export const QuantDashboard: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [pushing, setPushing] = useState(false);
-  const [pushResult, setPushResult] = useState<{ ok: boolean; log: string[]; last_sign_line?: string } | null>(null);
+  const [pushResult, setPushResult] = useState<{
+    ok: boolean; log: string[]; last_sign_line?: string;
+    as_of?: string | null; tech_signal_count?: number; appended?: number;
+  } | null>(null);
   const [chartStock, setChartStock] = useState<{ code: string; name?: string } | null>(null);
   const navigate = useNavigate();
 
@@ -190,7 +194,10 @@ export const QuantDashboard: React.FC = () => {
     setPushResult(null);
     try {
       const res = await quantApi.pushQmt(regenerate);
-      setPushResult({ ok: res.ok, log: res.log, last_sign_line: res.last_sign_line });
+      setPushResult({
+        ok: res.ok, log: res.log, last_sign_line: res.last_sign_line,
+        as_of: res.as_of, tech_signal_count: res.tech_signal_count, appended: res.appended,
+      });
       await load();
     } catch (err) {
       setPushResult({ ok: false, log: [err instanceof Error ? err.message : '推送失败'] });
@@ -409,14 +416,20 @@ export const QuantDashboard: React.FC = () => {
 
         {/* 推送结果回显 */}
         {pushResult ? (
-          pushResult.ok ? (
+          !pushResult.ok ? (
+            <InlineAlert variant="danger" title="推送失败" message={pushResult.log.join('；')} />
+          ) : (pushResult.appended ?? 0) === 0 ? (
             <InlineAlert
-              variant="success"
-              title="已推送 QMT"
-              message={`信号已写入 C:\\F\\sign.txt 并镜像到 C:\\F\\antinet_signals。最新预警行：${pushResult.last_sign_line ?? '—'}`}
+              variant="warning"
+              title="本期无标的可推送"
+              message={`AS_OF ${pushResult.as_of ?? '—'} · 入选 ${pushResult.tech_signal_count ?? 0} 只，未写入新的擒龙买入信号；QMT 不会有任何动作。原有实时预警/持仓信号未受影响。`}
             />
           ) : (
-            <InlineAlert variant="danger" title="推送失败" message={pushResult.log.join('；')} />
+            <InlineAlert
+              variant="success"
+              title={`已写入 ${pushResult.appended} 条擒龙买入信号`}
+              message={`已 append 到 C:\\F\\sign.txt 并镜像到 C:\\F\\antinet_signals。最新买入行：${pushResult.last_sign_line ?? '—'}。QMT 端策略轮询到文件后才会执行。`}
+            />
           )
         ) : null}
 
@@ -426,13 +439,22 @@ export const QuantDashboard: React.FC = () => {
           </div>
         ) : null}
 
-        {/* 概念/行业板块行情（东财 push2 真实数据，默认展开可见） */}
+        {/* 概念/行业板块行情（东财 push2，默认展开可见） */}
         <Collapsible
-          title="概念/行业板块行情 · 涨幅榜/跌幅榜（真实）"
+          title="概念/行业板块行情 · 涨幅榜/跌幅榜"
           icon={<LayoutGrid size={16} />}
           defaultOpen={true}
         >
           <SectorBoardPanel onOpenChart={openChart} />
+        </Collapsible>
+
+        {/* 通达信 DAFEN 回测：用户提供的「出现价格的位置即买入」指标，默认收起，点击才跑 */}
+        <Collapsible
+          title="通达信「交易区间」策略回测 · 出价格位置即买入"
+          icon={<TrendingUp size={16} />}
+          defaultOpen={false}
+        >
+          <DafenBacktestPanel />
         </Collapsible>
 
         {/* 超短打板复盘（扣子导出包移植，只读档案；默认收起不影响主流程） */}

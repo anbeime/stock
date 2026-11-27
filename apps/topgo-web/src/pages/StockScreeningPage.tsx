@@ -855,6 +855,7 @@ const StockScreeningPage: React.FC = () => {
   const [candidates, setCandidates] = useState<ScreeningCandidate[]>([]);
   const [hotspots, setHotspots] = useState<ScreeningHotspot[]>([]);
   const [hotspotsUpdatedAt, setHotspotsUpdatedAt] = useState<string | null>(null);
+  const [hotspotsDegraded, setHotspotsDegraded] = useState(false);
   const [hotspotsExpanded, setHotspotsExpanded] = useState(false);
   const [selectedHotspotTopic, setSelectedHotspotTopic] = useState<string | null>(null);
   const selectedHotspotTopicRef = useRef<string | null>(null);
@@ -1098,6 +1099,7 @@ const StockScreeningPage: React.FC = () => {
       const nextTopic = retainedTopic ? currentTopic : null;
       setHotspots(nextHotspots);
       setHotspotsUpdatedAt(result.cachedAt || (nextHotspots.length > 0 ? new Date().toISOString() : null));
+      setHotspotsDegraded(Boolean(result.stale || result.cacheUsed || result.fallbackUsed));
       setSelectedHotspotTopic(nextTopic);
       selectedHotspotTopicRef.current = nextTopic;
       setHotspotDetailError('');
@@ -1553,7 +1555,14 @@ const StockScreeningPage: React.FC = () => {
               ) : null}
             </div>
             {hotspotsUpdatedAt ? (
-              <p className="text-xs text-secondary-text">更新于 {formatHotspotUpdatedAt(hotspotsUpdatedAt)}</p>
+              <p className="text-xs text-secondary-text">
+                更新于 {formatHotspotUpdatedAt(hotspotsUpdatedAt)}
+                {hotspotsDegraded ? (
+                  <span className="ml-2 rounded bg-warning/15 px-1.5 py-0.5 text-[11px] font-semibold text-warning">
+                    缓存回退 · 非实时
+                  </span>
+                ) : null}
+              </p>
             ) : null}
           </div>
         </div>

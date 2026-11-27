@@ -140,6 +140,7 @@ export const SectorBoardPanel: React.FC<{ onOpenChart?: (code: string, name?: st
           <span>
             概念/行业板块行情 · 来源：{snap?.source ?? '东财 push2'}
             {snap?.fetched_at ? ` · 抓取 ${snap.fetched_at}` : ''}
+            {snap?.stale ? ' · 非实时（上次成功快照）' : ''}
           </span>
         </div>
         <div className="flex items-center gap-2">
@@ -170,6 +171,12 @@ export const SectorBoardPanel: React.FC<{ onOpenChart?: (code: string, name?: st
       {error && (
         <p className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-400">
           {error}（技术选股信号不受影响）
+        </p>
+      )}
+
+      {snap?.stale && (
+        <p className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-300">
+          {snap.stale_reason ?? '数据源暂不可用'} · 抓取于 {snap.fetched_at}，非实时行情。
         </p>
       )}
 

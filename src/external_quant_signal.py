@@ -29,6 +29,7 @@ from __future__ import annotations
 import csv
 import glob
 import os
+import sys
 from datetime import date, datetime
 from typing import Any, Dict, Optional
 
@@ -119,6 +120,50 @@ def build_external_quant_signal_prompt(
     return_meta: bool = False,
 ):
     """返回可追加进 analysis_context_pack_summary 的 prompt 段落。
+
+    擒龙引擎信号（主）+ 自动挖掘候选因子（可选，默认关）两段拼接。
+    两段互不依赖：候选因子段即使开启，也只是"候选实验输出"，不替换 DE-A 核心信号。
+    return_meta=True → (prompt_text, meta_dict|None)。
+    """
+    main_prompt, main_meta = _build_engine_signal_prompt(
+        code, report_language=report_language, as_of_date=as_of_date, return_meta=True)
+
+    # ---- 可选：自动挖掘候选因子段（TOPGO_ALPHA_FACTOR=1 才注入；默认关，零回归）----
+    alpha_prompt, alpha_meta = _build_alpha_factor_segment(
+        code, as_of_date=as_of_date, return_meta=True)
+    if not alpha_prompt:
+        return (main_prompt, main_meta) if return_meta else main_prompt
+
+    merged = (main_prompt or "") + alpha_prompt
+    if return_meta:
+        meta = dict(main_meta or {})
+        meta["alpha_factor"] = alpha_meta
+        return merged, meta
+    return merged
+
+
+def _build_alpha_factor_segment(code, *, as_of_date=None, return_meta=False):
+    """lazy import 候选因子桥接；未开启/未激活/异常一律返回空，绝不影响主链路。"""
+    try:
+        miner_dir = os.environ.get("TOPGO_ALPHA_MINER_DIR", "").strip()
+        if not miner_dir:
+            return ("", None) if return_meta else ""
+        if miner_dir not in sys.path:
+            sys.path.insert(0, miner_dir)
+        from alpha_factor_bridge import build_alpha_factor_prompt  # lazy：缺失不影响模块加载
+        return build_alpha_factor_prompt(code, as_of_date=as_of_date, return_meta=return_meta)
+    except Exception:
+        return ("", None) if return_meta else ""
+
+
+def _build_engine_signal_prompt(
+    code: str,
+    *,
+    report_language: str = "zh",
+    as_of_date: Optional[date] = None,
+    return_meta: bool = False,
+):
+    """擒龙引擎信号原文逻辑（外部工具未启用时行为逐字不变）。
 
     有真实信号 → 返回 '\\n## ' 开头段落；无信号/被关/引擎异常 → 返回 ""。
     return_meta=True → (prompt_text, meta_dict|None)。

@@ -10,6 +10,8 @@ import type {
   DragonBoardSnapshot,
   SectorBoardSnapshot,
   ChartData,
+  DafenBacktestRequest,
+  DafenBacktestResponse,
 } from '../types/quant';
 
 export const quantApi = {
@@ -51,6 +53,10 @@ export const quantApi = {
     const { data } = await apiClient.get<ChartData>(`/api/v1/quant/chart/${code}`, {
       params: { days },
     });
+    return data;
+  },
+  async runDafenBacktest(req: DafenBacktestRequest): Promise<DafenBacktestResponse> {
+    const { data } = await apiClient.post<DafenBacktestResponse>('/api/v1/quant/dafen-backtest', req);
     return data;
   },
 };

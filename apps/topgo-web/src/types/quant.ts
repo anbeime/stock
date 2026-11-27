@@ -69,6 +69,8 @@ export interface PushQmtResponse {
   as_of: string | null;
   log: string[];
   last_sign_line?: string;
+  tech_signal_count?: number;
+  appended?: number;
 }
 
 // ---- 超短打板复盘（扣子导出包接口契约复用，东财 push2ex 真实数据） ----
@@ -153,6 +155,8 @@ export interface SectorSection {
 
 export interface SectorBoardSnapshot {
   ok: boolean;
+  stale?: boolean;          // 数据源失败时展示最近一次成功快照，非实时
+  stale_reason?: string;
   fetched_at: string | null;
   source: string;
   caveat: string;
@@ -208,6 +212,51 @@ export interface ChartData {
   subchart?: ChartSubchart;
   note?: string;
   error?: string;
+}
+
+// ---- 通达信 DAFEN 策略回测（价格文字标注处买入） ----
+export interface DafenBacktestRequest {
+  codes?: string[];
+  start?: string;
+  end?: string;
+  hold_days?: number;
+  stop?: number;
+  exit_mode?: 'roll' | 'fixed';
+  signal_mode?: 'trade' | 'fen5' | 'cx' | 'yinhe' | 'zqgl' | 'dafen';
+}
+export interface DafenTrade {
+  code: string;
+  entry_date: string;
+  exit_date: string;
+  entry: number;
+  exit: number;
+  gross_ret: number;
+  net_ret: number;
+  hold: number;
+  reason: string;
+}
+export interface DafenBacktestResponse {
+  ok: boolean;
+  strategy: string;
+  window: { start: string; end: string; trading_days: number };
+  universe: number;
+  params: { hold_days: number; stop: number; exit_mode: string; signal_mode: string; buy_commission: number; sell_commission: number; stamp: number };
+  metrics: {
+    n: number;
+    win_rate: number;
+    profit_factor: number | null;
+    avg_ret: number;
+    basket_return: number;
+    sharpe: number;
+    max_drawdown: number;
+    by_reason: Record<string, number>;
+    by_branch_signals: Record<string, number>;
+  };
+  equity: number[];
+  dates: string[];
+  trades: DafenTrade[];
+  limitations: string[];
+  data_note: string;
 }
 
 // ---- 通达信主图指标叠加（tdx_overlay.py，未来函数已标注） ----
