@@ -528,6 +528,40 @@ def get_merged() -> Dict[str, Any]:
     }
 
 
+@quant_router.post("/quant/refresh-signals")
+def refresh_signals() -> Dict[str, Any]:
+    """看板「刷新」真重跑：只跑 production_signal 重算当日信号，
+    不写 sign.txt、不镜像 QMT、不触发 DSA 深析——纯数据刷新，无交易副作用。
+    与之相对，/push-qmt(regenerate=true) 才会写 QMT 侧文件。"""
+    log: List[str] = []
+    ok = False
+    try:
+        r = subprocess.run(
+            [VENV_PY, os.path.join(DUAL_ENERGY_DIR, "production_signal.py"),
+             "--source", "tdx"],
+            cwd=DUAL_ENERGY_DIR, capture_output=True, text=True, timeout=480,
+        )
+        ok = r.returncode == 0
+        log.append("production_signal exit=%d" % r.returncode)
+        for line in (r.stdout or "").strip().splitlines()[-4:]:
+            log.append(line)
+        if not ok:
+            log.append((r.stderr or "")[-400:])
+    except Exception as e:
+        log.append("production_signal ERR: %s" % e)
+
+    _, _, asof = _latest_signal_file()
+    count = 0
+    csvp, _, _ = _latest_signal_file()
+    if csvp:
+        try:
+            with open(csvp, encoding="utf-8-sig", newline="") as f:
+                count = sum(1 for _ in csv.DictReader(f))
+        except OSError:
+            count = 0
+    return {"ok": ok, "as_of": asof, "signal_count": count, "log": log}
+
+
 class PushRequest(BaseModel):
     regenerate: bool = False  # True=重新跑选股管线；False=仅把现有信号写进 QMT
 

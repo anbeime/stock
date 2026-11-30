@@ -64,6 +64,13 @@ export interface MergedSignals {
   dsa_decision: DsaDecisionResponse;
 }
 
+export interface RefreshSignalsResponse {
+  ok: boolean;
+  as_of: string | null;
+  signal_count: number;
+  log: string[];
+}
+
 export interface PushQmtResponse {
   ok: boolean;
   as_of: string | null;

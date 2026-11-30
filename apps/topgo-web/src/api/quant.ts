@@ -7,6 +7,7 @@ import type {
   QuantSignalsResponse,
   DsaDecisionResponse,
   PushQmtResponse,
+  RefreshSignalsResponse,
   DragonBoardSnapshot,
   SectorBoardSnapshot,
   ChartData,
@@ -31,6 +32,12 @@ export const quantApi = {
     const { data } = await apiClient.get<DsaDecisionResponse>('/api/v1/quant/decision-signals', {
       params: { limit },
     });
+    return data;
+  },
+  async refreshSignals(): Promise<RefreshSignalsResponse> {
+    const { data } = await apiClient.post<RefreshSignalsResponse>(
+      '/api/v1/quant/refresh-signals', {}, { timeout: 540000 },
+    );
     return data;
   },
   async pushQmt(regenerate = false): Promise<PushQmtResponse> {

@@ -116,6 +116,8 @@ export const QuantDashboard: React.FC = () => {
   const [status, setStatus] = useState<QuantStatus | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const [refreshNote, setRefreshNote] = useState<string | null>(null);
   const [pushing, setPushing] = useState(false);
   const [pushResult, setPushResult] = useState<{
     ok: boolean; log: string[]; last_sign_line?: string;
@@ -189,6 +191,23 @@ export const QuantDashboard: React.FC = () => {
     }
   }, [load, remember]);
 
+  // 真重跑：只重算信号，不碰 sign.txt / QMT；完成后再读一次结果。
+  const handleRefresh = useCallback(async () => {
+    setRefreshing(true);
+    setRefreshNote(null);
+    try {
+      const res = await quantApi.refreshSignals();
+      setRefreshNote(res.ok
+        ? `重算完成 · as_of ${res.as_of ?? '—'} · 入选 ${res.signal_count} 只`
+        : `重算失败：${(res.log.join(' ') || '未知错误').slice(0, 160)}`);
+      await load();
+    } catch (err) {
+      setRefreshNote(`重算失败：${err instanceof Error ? err.message : '请求失败'}`);
+    } finally {
+      setRefreshing(false);
+    }
+  }, [load]);
+
   const handlePush = useCallback(async (regenerate: boolean) => {
     setPushing(true);
     setPushResult(null);
@@ -221,16 +240,20 @@ export const QuantDashboard: React.FC = () => {
             <button
               type="button"
               className="btn-secondary inline-flex items-center gap-2"
-              onClick={() => void load()}
-              disabled={loading}
+              onClick={() => void handleRefresh()}
+              disabled={loading || refreshing}
+              title="重跑擒龙选股管线更新当日信号（不推送 QMT、不写 sign.txt）"
             >
-              <RefreshCw className={loading ? 'h-4 w-4 animate-spin' : 'h-4 w-4'} />
-              刷新
+              <RefreshCw className={refreshing ? 'h-4 w-4 animate-spin' : 'h-4 w-4'} />
+              {refreshing ? '重算中（约 80s）' : '刷新（重算）'}
             </button>
           )}
         />
 
         {error ? <ApiErrorAlert error={{ title: '加载失败', message: error, status: 0 } as any} /> : null}
+        {refreshNote ? (
+          <p className="mb-3 text-xs text-secondary-text">{refreshNote}</p>
+        ) : null}
 
         {/* K 线速览：输入任意 6 位代码查看真实 K 线 + 买卖点 */}
         <Card padding="md">
