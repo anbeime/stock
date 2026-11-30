@@ -311,6 +311,11 @@ class BacktestService:
             "diagnostics": diagnostics,
         }
 
+    def get_candidate_stats(self) -> Dict[str, Any]:
+        """Candidate-pool counts for UI transparency (14-day cool-down etc.)."""
+        min_age_days = getattr(get_config(), "backtest_min_age_days", 14)
+        return self.repo.get_candidate_stats(min_age_days=int(min_age_days))
+
     def _get_run_candidates(
         self,
         *,

@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 import logging
 from datetime import date, datetime, timedelta
-from typing import List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from sqlalchemy import and_, case, delete, desc, func, or_, select
 
@@ -78,6 +78,35 @@ class BacktestRepository:
             query = query.order_by(desc(AnalysisHistory.created_at)).offset(offset).limit(limit)
             rows = session.execute(query).scalars().all()
             return list(rows)
+
+    def get_candidate_stats(self, *, min_age_days: int) -> Dict[str, Any]:
+        """Counts for the candidate pool shown on the page.
+
+        eligible = created_at <= now - min_age_days (same condition as
+        get_candidates, i.e. these are the reports the backtest may touch);
+        awaiting = the rest, excluded until their forward window is complete.
+        """
+        cutoff_dt = datetime.now() - timedelta(days=min_age_days)
+        base_cond = or_(
+            AnalysisHistory.report_type.is_(None),
+            AnalysisHistory.report_type != MARKET_REVIEW_REPORT_TYPE,
+        )
+        with self.db.get_session() as session:
+            total = session.execute(
+                select(func.count()).select_from(AnalysisHistory).where(base_cond)
+            ).scalar() or 0
+            eligible = session.execute(
+                select(func.count()).select_from(AnalysisHistory).where(
+                    and_(base_cond, AnalysisHistory.created_at <= cutoff_dt)
+                )
+            ).scalar() or 0
+        return {
+            "total_reports": int(total),
+            "eligible": int(eligible),
+            "awaiting": int(total - eligible),
+            "min_age_days": int(min_age_days),
+            "cutoff_date": cutoff_dt.date().isoformat(),
+        }
 
     def align_existing_result_dates(
         self,

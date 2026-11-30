@@ -86,6 +86,29 @@ def run_backtest(
 
 
 @router.get(
+    "/candidate-stats",
+    responses={
+        200: {"description": "候选池概况：总报告数 / 已达冷静期 / 等待冷静期"},
+        500: {"description": "服务器错误", "model": ErrorResponse},
+    },
+    summary="候选池概况",
+    description="展示回测候选池构成：仅 ≥ min_age_days(默认14) 天前的报告参与评估，新报告等待冷静期",
+)
+def get_candidate_stats(
+    db_manager: DatabaseManager = Depends(get_database_manager),
+) -> dict:
+    try:
+        service = BacktestService(db_manager)
+        return service.get_candidate_stats()
+    except Exception as exc:
+        logger.error(f"查询候选池概况失败: {exc}", exc_info=True)
+        raise HTTPException(
+            status_code=500,
+            detail={"error": "internal_error", "message": f"查询候选池概况失败: {str(exc)}"},
+        )
+
+
+@router.get(
     "/results",
     response_model=BacktestResultsResponse,
     responses={

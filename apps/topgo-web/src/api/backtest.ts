@@ -68,6 +68,26 @@ export const backtestApi = {
   },
 
   /**
+   * Candidate pool stats (total / past cool-down / waiting).
+   */
+  getCandidateStats: async (): Promise<{
+    totalReports: number;
+    eligible: number;
+    awaiting: number;
+    minAgeDays: number;
+    cutoffDate: string;
+  } | null> => {
+    try {
+      const response = await apiClient.get<Record<string, unknown>>(
+        '/api/v1/backtest/candidate-stats',
+      );
+      return toCamelCase(response.data);
+    } catch {
+      return null;
+    }
+  },
+
+  /**
    * Get overall performance metrics
    */
   getOverallPerformance: async (params: {

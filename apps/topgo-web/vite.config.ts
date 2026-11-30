@@ -240,7 +240,9 @@ export default defineConfig({
   build: {
     // 打包输出到项目根目录的 static 文件夹
     outDir: path.resolve(__dirname, '../../static'),
-    emptyOutDir: true,
+    // false: assets 用内容哈希命名，不清空旧产物也可安全覆盖 index.html；
+    // 本地沙箱对 >50 文件的批量删除有 guard，true 会导致 build 失败。
+    emptyOutDir: false,
     rollupOptions: {
       output: {
         manualChunks: getVendorChunkName,

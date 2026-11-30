@@ -277,6 +277,13 @@ const BacktestPage: React.FC = () => {
   const [overallPerf, setOverallPerf] = useState<PerformanceMetrics | null>(null);
   const [stockPerf, setStockPerf] = useState<PerformanceMetrics | null>(null);
   const [isLoadingPerf, setIsLoadingPerf] = useState(false);
+  const [poolStats, setPoolStats] = useState<{
+    totalReports: number;
+    eligible: number;
+    awaiting: number;
+    minAgeDays: number;
+    cutoffDate: string;
+  } | null>(null);
   const effectiveWindowDays = parseEvalWindowDays(evalDays) ?? overallPerf?.evalWindowDays;
   const isNextDayValidation = effectiveWindowDays === 1;
   const showNextDayActualColumns = isNextDayValidation;
@@ -354,6 +361,7 @@ const BacktestPage: React.FC = () => {
   // Initial load — fetch performance first, then filter results by its window
   useEffect(() => {
     const init = async () => {
+      backtestApi.getCandidateStats().then((s) => setPoolStats(s));
       // Get latest performance (unfiltered returns most recent summary)
       const overall = await backtestApi.getOverallPerformance();
       setOverallPerf(overall);
@@ -557,6 +565,27 @@ const BacktestPage: React.FC = () => {
           {isNextDayValidation
             ? text.oneDayModeDescription
             : text.windowModeDescription}
+        </p>
+        <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 rounded-lg border border-white/10 bg-white/[0.03] px-3 py-2 text-xs">
+          <span className="font-medium">{text.poolTitle}</span>
+          {poolStats ? (
+            <>
+              <span className="text-muted-text">
+                {text.poolTotal} <b className="tabular-nums">{poolStats.totalReports}</b>
+              </span>
+              <span className="text-muted-text">
+                {formatUiText(text.poolEligible, { days: poolStats.minAgeDays })} <b className="tabular-nums">{poolStats.eligible}</b>
+              </span>
+              <span className="text-muted-text">
+                {text.poolAwaiting} <b className="tabular-nums">{poolStats.awaiting}</b>
+              </span>
+            </>
+          ) : (
+            <span className="text-muted-text">—</span>
+          )}
+        </div>
+        <p className="mt-1 text-xs text-muted-text opacity-70">
+          {poolStats ? formatUiText(text.poolNote, { days: poolStats.minAgeDays }) : ''}
         </p>
       </header>
 
