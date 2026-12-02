@@ -105,8 +105,11 @@ const TokenUsagePage: React.FC = () => {
   const [dashboard, setDashboard] = useState<UsageDashboard | null>(null);
   const [error, setError] = useState<ParsedApiError | null>(null);
   const [loading, setLoading] = useState(true);
-  // 预留变现入口：充值/会员通道尚未开放，按钮只展示提示，不发起任何支付请求。
-  const [rechargeNotice, setRechargeNotice] = useState(false);
+  // 充值入口：直接跳转云端充值门户（Sub2API），支付在云端完成，本站不处理任何支付请求。
+  const RECHARGE_PORTAL_URL = 'https://sub2api.miyucaicai.cn/';
+  const openRechargePortal = useCallback(() => {
+    window.open(RECHARGE_PORTAL_URL, '_blank', 'noopener,noreferrer');
+  }, []);
   const requestSeqRef = useRef(0);
 
   const loadDashboard = useCallback(async () => {
@@ -181,7 +184,8 @@ const TokenUsagePage: React.FC = () => {
               <button
                 type="button"
                 className="btn-primary inline-flex items-center gap-2"
-                onClick={() => setRechargeNotice((prev) => !prev)}
+                onClick={openRechargePortal}
+                title={t('usage.rechargeHint')}
               >
                 <Wallet className="h-4 w-4" />
                 {t('usage.recharge')}
@@ -189,26 +193,6 @@ const TokenUsagePage: React.FC = () => {
             </div>
           )}
         />
-
-        {rechargeNotice ? (
-          <Card className="border-amber-500/40 bg-amber-500/5">
-            <div className="flex items-start gap-3 p-1">
-              <Wallet className="mt-0.5 h-5 w-5 shrink-0 text-amber-500" />
-              <div>
-                <p className="font-medium text-foreground">{t('usage.rechargeTitle')}</p>
-                <p className="mt-1 text-sm text-secondary-text">{t('usage.rechargeDescription')}</p>
-                <a
-                  href="https://sub2api.miyucaicai.cn/"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="mt-2 inline-block text-sm font-medium text-cyan underline-offset-4 hover:underline"
-                >
-                  {t('usage.rechargePortal')}
-                </a>
-              </div>
-            </div>
-          </Card>
-        ) : null}
 
         {error ? <ApiErrorAlert error={error} actionLabel={t('common.retry')} onAction={() => void loadDashboard()} /> : null}
 
