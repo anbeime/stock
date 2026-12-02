@@ -197,6 +197,14 @@ const TokenUsagePage: React.FC = () => {
               <div>
                 <p className="font-medium text-foreground">{t('usage.rechargeTitle')}</p>
                 <p className="mt-1 text-sm text-secondary-text">{t('usage.rechargeDescription')}</p>
+                <a
+                  href="https://sub2api.miyucaicai.cn/"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="mt-2 inline-block text-sm font-medium text-cyan underline-offset-4 hover:underline"
+                >
+                  {t('usage.rechargePortal')}
+                </a>
               </div>
             </div>
           </Card>
