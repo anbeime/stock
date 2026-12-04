@@ -19,6 +19,25 @@ export interface QuantSignal {
   note?: string | null;
 }
 
+export interface StockQuote {
+  stockCode: string;
+  stockName?: string | null;
+  currentPrice: number;
+  change?: number | null;
+  changePercent?: number | null;
+  open?: number | null;
+  high?: number | null;
+  low?: number | null;
+  prevClose?: number | null;
+  volume?: number | null;
+  amount?: number | null;
+  bidPrices?: number[] | null;
+  bidVolumes?: number[] | null;
+  askPrices?: number[] | null;
+  askVolumes?: number[] | null;
+  updateTime?: string | null;
+}
+
 export interface QuantStatus {
   as_of: string | null;
   market_up: boolean | null;

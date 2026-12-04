@@ -1,4 +1,6 @@
 import apiClient from './index';
+import { toCamelCase } from './utils';
+import type { StockQuote } from '../types/quant';
 
 export type ExtractItem = {
   code?: string | null;
@@ -13,6 +15,13 @@ export type ExtractFromImageResponse = {
 };
 
 export const stocksApi = {
+  async getQuote(stockCode: string): Promise<StockQuote> {
+    const response = await apiClient.get<Record<string, unknown>>(
+      `/api/v1/stocks/${encodeURIComponent(stockCode)}/quote`,
+    );
+    return toCamelCase<StockQuote>(response.data);
+  },
+
   async extractFromImage(file: File): Promise<ExtractFromImageResponse> {
     const formData = new FormData();
     formData.append('file', file);

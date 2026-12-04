@@ -3,6 +3,7 @@ import { useMemo } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { AppPage, PageHeader } from '../components/common';
 import { KlineChart } from '../components/quant/KlineChart';
+import { OrderBookPanel } from '../components/quant/OrderBookPanel';
 
 /**
  * 独立 K 线页：给出可直接打开/分享的固定链接。
@@ -41,7 +42,10 @@ const KlinePage: React.FC = () => {
           )}
         />
         {code ? (
-          <KlineChart code={code} name={name} />
+          <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_320px]">
+            <KlineChart code={code} name={name} />
+            <OrderBookPanel code={code} />
+          </div>
         ) : (
           <div className="rounded-lg border border-subtle bg-elevated/30 p-8 text-center text-sm text-secondary-text">
             请在链接中提供 6 位股票代码，例如 <code className="font-mono text-foreground">/kline/300085</code>

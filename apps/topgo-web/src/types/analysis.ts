@@ -418,6 +418,32 @@ export interface RunDiagnosticSummary {
 }
 
 /** Sync analysis response */
+export interface SixDimensionEvidence {
+  source?: string;
+  field?: string;
+  value?: unknown;
+  note?: string;
+  dimension?: string;
+}
+
+export interface SixDimensionItem {
+  score: number;
+  evidence: SixDimensionEvidence[];
+}
+
+export interface SixDimensionScore {
+  score: number;
+  tech: SixDimensionItem;
+  fund: SixDimensionItem;
+  news: SixDimensionItem;
+  basic: SixDimensionItem;
+  industry: SixDimensionItem;
+  risk: SixDimensionItem;
+  evidence: SixDimensionEvidence[];
+  source: string;
+  computedAt: string;
+}
+
 export interface AnalysisResult {
   queryId: string;
   traceId?: string;
@@ -425,6 +451,7 @@ export interface AnalysisResult {
   stockName: string;
   report: AnalysisReport;
   diagnosticSummary?: RunDiagnosticSummary;
+  sixDimensions?: SixDimensionScore | null;
   createdAt: string;
 }
 

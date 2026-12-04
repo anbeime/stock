@@ -87,6 +87,7 @@ from src.services.task_queue import (
     TaskStatus as TaskStatusEnum,
 )
 from src.services.analysis_service import asset_type_from_canonical_code
+from src.services.indicator_registry import REGISTRY
 from src.services.run_diagnostics import build_run_diagnostic_summary
 from src.services.run_flow import build_task_run_flow_snapshot
 from src.services.empty_news import empty_news_disclosure_from_stored
@@ -105,6 +106,13 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 _SUPPORTED_FREE_TEXT_RE = re.compile(r"^[A-Za-z0-9.*\-+\u3400-\u9fff\s]+$")
+
+
+@router.get("/indicators", summary="列出确定性指标注册表")
+def list_indicators() -> Dict[str, Any]:
+    """返回 P1 指标契约；仅描述能力，不触发分析、不调用 LLM。"""
+    specs = REGISTRY.list_specs()
+    return {"total": len(specs), "items": specs}
 
 
 def _get_task_trace_id(task: Any) -> Optional[str]:

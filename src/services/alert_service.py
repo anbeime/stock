@@ -217,7 +217,7 @@ class AlertService:
         if isinstance(rule, VolumeAlert):
             return await self._evaluate_volume(rule)
         if isinstance(rule, TechnicalIndicatorAlert):
-            return await self._evaluate_technical_indicator(rule, daily_cache=daily_cache)
+            return await self._evaluate_technical_indicator(rule, monitor=monitor, daily_cache=daily_cache)
         if isinstance(rule, PortfolioRiskAlert):
             return await asyncio.to_thread(evaluate_portfolio_risk_alert, rule)
         if isinstance(rule, MarketLightAlert):
@@ -526,6 +526,7 @@ class AlertService:
         self,
         rule: TechnicalIndicatorAlert,
         *,
+        monitor: Optional[EventMonitor] = None,
         daily_cache: Optional[Dict[tuple[str, int], Any]] = None,
     ) -> Dict[str, Any]:
         requested_days = compute_requested_days(rule.alert_type, rule.indicator_params)
@@ -573,8 +574,25 @@ class AlertService:
                 data_source="daily_data",
             )
 
+        quote: Any = None
+        if rule.alert_type == "multi_factor_t":
+            # 使用 StockService 的报价通道：它在主源缺盘口时会补新浪/腾讯五档，
+            # EventMonitor 的 DataFetcherManager 直接调用没有这层补齐。
+            try:
+                from src.services.stock_service import StockService
+
+                quote = await asyncio.to_thread(StockService().get_realtime_quote, rule.stock_code)
+            except Exception:
+                quote = None
+
         try:
-            evaluation = evaluate_indicator_alert(rule.alert_type, rule.stock_code, rule.indicator_params, df)
+            evaluation = evaluate_indicator_alert(
+                rule.alert_type,
+                rule.stock_code,
+                rule.indicator_params,
+                df,
+                quote=quote,
+            )
         except ValueError as exc:
             return self._not_triggered(
                 rule,
@@ -1312,6 +1330,11 @@ class AlertService:
             return f"{target} KDJ {parameters['direction']}"
         if alert_type == "cci_threshold":
             return f"{target} CCI{parameters['period']} {parameters['direction']} {parameters['threshold']}"
+        if alert_type == "multi_factor_t":
+            return (
+                f"{target} multi-factor T {parameters['direction']} "
+                f">={parameters['score_threshold']}"
+            )
         if alert_type == "portfolio_stop_loss":
             return f"{target} portfolio stop loss {parameters.get('mode', 'near')}"
         if alert_type == "portfolio_concentration":

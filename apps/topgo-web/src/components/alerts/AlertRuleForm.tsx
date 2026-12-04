@@ -20,6 +20,7 @@ import {
   ALERT_MARKET_LIGHT_STATUS_OPTIONS,
   ALERT_MARKET_REGION_OPTIONS,
   ALERT_MARKET_TYPE_OPTIONS,
+  ALERT_MULTI_FACTOR_DIRECTION_OPTIONS,
   ALERT_PORTFOLIO_TYPE_OPTIONS,
   ALERT_PRICE_DIRECTION_OPTIONS,
   ALERT_SEVERITY_OPTIONS,
@@ -40,6 +41,7 @@ const SYMBOL_ALERT_TYPE_OPTIONS = [
   { value: 'macd_cross', label: 'MACD 金叉/死叉' },
   { value: 'kdj_cross', label: 'KDJ 金叉/死叉' },
   { value: 'cci_threshold', label: 'CCI 阈值' },
+  { value: 'multi_factor_t', label: '多因子做T观察' },
 ];
 
 const PORTFOLIO_ALERT_TYPE_OPTIONS = [
@@ -153,6 +155,11 @@ export const AlertRuleForm: React.FC<AlertRuleFormProps> = ({ onSubmit, isSubmit
   const [signalPeriod, setSignalPeriod] = useState('9');
   const [kPeriod, setKPeriod] = useState('3');
   const [dPeriod, setDPeriod] = useState('3');
+  const [multiFactorDirection, setMultiFactorDirection] = useState<'positive' | 'negative'>('positive');
+  const [multiFactorScoreThreshold, setMultiFactorScoreThreshold] = useState('70');
+  const [multiFactorMaWindow, setMultiFactorMaWindow] = useState('20');
+  const [multiFactorVolumeWindow, setMultiFactorVolumeWindow] = useState('20');
+  const [multiFactorAtrPeriod, setMultiFactorAtrPeriod] = useState('14');
   const [marketLightStatuses, setMarketLightStatuses] = useState<MarketLightStatus[]>(['red', 'yellow']);
   const [minDrop, setMinDrop] = useState('10');
   const [formError, setFormError] = useState<string | null>(null);
@@ -215,6 +222,12 @@ export const AlertRuleForm: React.FC<AlertRuleFormProps> = ({ onSubmit, isSubmit
       setThresholdDirection('above');
       setPeriod('14');
       setThreshold('');
+    } else if (nextType === 'multi_factor_t') {
+      setMultiFactorDirection('positive');
+      setMultiFactorScoreThreshold('70');
+      setMultiFactorMaWindow('20');
+      setMultiFactorVolumeWindow('20');
+      setMultiFactorAtrPeriod('14');
     } else if (nextType === 'portfolio_stop_loss') {
       setStopLossMode('near');
     } else if (nextType === 'market_light_status') {
@@ -267,6 +280,16 @@ export const AlertRuleForm: React.FC<AlertRuleFormProps> = ({ onSubmit, isSubmit
     const parsed = parseFiniteNumber(value, text.rsiThreshold);
     if (parsed == null) return null;
     if (parsed < 0 || parsed > 100) {
+      setFormError(text.rsiRange);
+      return null;
+    }
+    return parsed;
+  };
+
+  const parseScoreThreshold = (value: string): number | null => {
+    const parsed = parseFiniteNumber(value, text.multiFactorScoreThreshold);
+    if (parsed == null) return null;
+    if (parsed < 50 || parsed > 95) {
       setFormError(text.rsiRange);
       return null;
     }
@@ -338,6 +361,22 @@ export const AlertRuleForm: React.FC<AlertRuleFormProps> = ({ onSubmit, isSubmit
       const parsedThreshold = parseFiniteNumber(threshold, text.cciThreshold);
       if (parsedPeriod == null || parsedThreshold == null) return null;
       return { direction: thresholdDirection, period: parsedPeriod, threshold: parsedThreshold };
+    }
+    if (alertType === 'multi_factor_t') {
+      const parsedScore = parseScoreThreshold(multiFactorScoreThreshold);
+      const parsedMa = parseIntegerInRange(multiFactorMaWindow, text.multiFactorMaWindow);
+      const parsedVolume = parseIntegerInRange(multiFactorVolumeWindow, text.multiFactorVolumeWindow);
+      const parsedAtr = parseIntegerInRange(multiFactorAtrPeriod, text.multiFactorAtrPeriod);
+      if (parsedScore == null || parsedMa == null || parsedVolume == null || parsedAtr == null) return null;
+      const requiredBars = Math.max(parsedMa, parsedVolume, parsedAtr + 1, 13);
+      if (!ensureRequiredBarsWithinLimit('multi_factor_t', requiredBars)) return null;
+      return {
+        direction: multiFactorDirection,
+        scoreThreshold: parsedScore,
+        maWindow: parsedMa,
+        volumeWindow: parsedVolume,
+        atrPeriod: parsedAtr,
+      };
     }
     if (alertType === 'portfolio_stop_loss') {
       return { mode: stopLossMode };
@@ -415,6 +454,11 @@ export const AlertRuleForm: React.FC<AlertRuleFormProps> = ({ onSubmit, isSubmit
     setSignalPeriod('9');
     setKPeriod('3');
     setDPeriod('3');
+    setMultiFactorDirection('positive');
+    setMultiFactorScoreThreshold('70');
+    setMultiFactorMaWindow('20');
+    setMultiFactorVolumeWindow('20');
+    setMultiFactorAtrPeriod('14');
     setMarketLightStatuses(['red', 'yellow']);
     setMinDrop('10');
     resetParameters(alertType);
@@ -724,6 +768,58 @@ export const AlertRuleForm: React.FC<AlertRuleFormProps> = ({ onSubmit, isSubmit
               step="0.01"
               value={threshold}
               onChange={(event) => setThreshold(event.target.value)}
+              disabled={isSubmitting}
+            />
+          </div>
+        ) : null}
+
+        {alertType === 'multi_factor_t' ? (
+          <div className="grid gap-4 md:grid-cols-3">
+            <Select
+              label={text.multiFactorDirection}
+              value={multiFactorDirection}
+              options={ALERT_MULTI_FACTOR_DIRECTION_OPTIONS[language]}
+              disabled={isSubmitting}
+              onChange={(value) => setMultiFactorDirection(value as 'positive' | 'negative')}
+            />
+            <Input
+              label={text.multiFactorScoreThreshold}
+              type="number"
+              min="50"
+              max="95"
+              step="1"
+              value={multiFactorScoreThreshold}
+              onChange={(event) => setMultiFactorScoreThreshold(event.target.value)}
+              disabled={isSubmitting}
+            />
+            <Input
+              label={text.multiFactorMaWindow}
+              type="number"
+              min="2"
+              max="250"
+              step="1"
+              value={multiFactorMaWindow}
+              onChange={(event) => setMultiFactorMaWindow(event.target.value)}
+              disabled={isSubmitting}
+            />
+            <Input
+              label={text.multiFactorVolumeWindow}
+              type="number"
+              min="2"
+              max="250"
+              step="1"
+              value={multiFactorVolumeWindow}
+              onChange={(event) => setMultiFactorVolumeWindow(event.target.value)}
+              disabled={isSubmitting}
+            />
+            <Input
+              label={text.multiFactorAtrPeriod}
+              type="number"
+              min="2"
+              max="250"
+              step="1"
+              value={multiFactorAtrPeriod}
+              onChange={(event) => setMultiFactorAtrPeriod(event.target.value)}
               disabled={isSubmitting}
             />
           </div>

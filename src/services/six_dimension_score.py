@@ -17,6 +17,8 @@ import time
 from datetime import datetime
 from typing import Any, Dict, List
 
+from .indicator_registry import REGISTRY
+
 WEIGHTS = {
     "tech": 0.25,
     "fund": 0.20,
@@ -26,7 +28,7 @@ WEIGHTS = {
     "risk": 0.15,
 }
 NEUTRAL = 50.0
-SOURCE_VERSION = "deterministic_rules_v1"
+SOURCE_VERSION = "deterministic_rules_v2"
 _CACHE: Dict[str, Dict[str, Any]] = {}
 _CACHE_TTL = 600
 _LOCK = threading.Lock()
@@ -60,28 +62,41 @@ def _technical(df) -> Dict[str, Any]:
     try:
         close = df["close"].astype(float)
         last = float(close.iloc[-1])
-        ma5 = _num(df["ma5"].iloc[-1]) if "ma5" in df else None
-        ma20 = _num(df["ma20"].iloc[-1]) if "ma20" in df else None
-        vr = _num(df["volume_ratio"].iloc[-1]) if "volume_ratio" in df else None
 
-        for label, fast, slow, weight in (("ma5_vs_close", ma5, last, 5), ("ma20_vs_close", ma20, last, 10)):
+        # P1: 与告警/做T 共用 IndicatorRegistry，避免同口径公式各自漂移。
+        ma5_result = REGISTRY.compute("ma", df, {"window": 5})
+        ma20_result = REGISTRY.compute("ma", df, {"window": 20})
+        volume_result = REGISTRY.compute("volume_ratio", df, {"window": 5})
+        macd_result = REGISTRY.compute("macd", df, {"fast_period": 12, "slow_period": 26, "signal_period": 9})
+
+        ma5 = _num(ma5_result.value)
+        ma20 = _num(ma20_result.value)
+        vr = _num(volume_result.value)
+        if ma5 is None and "ma5" in df:
+            ma5 = _num(df["ma5"].iloc[-1])
+        if ma20 is None and "ma20" in df:
+            ma20 = _num(df["ma20"].iloc[-1])
+        if vr is None and "volume_ratio" in df:
+            vr = _num(df["volume_ratio"].iloc[-1])
+
+        for label, fast, weight in (("ma5_vs_close", ma5, 5), ("ma20_vs_close", ma20, 10)):
             if fast is None:
-                ev.append(_ev("daily_bars", label, None, "指标缺失，不计分"))
+                ev.append(_ev("indicator_registry", label, None, "指标缺失，不计分"))
                 continue
             delta = weight if last > fast else -weight
             score += delta
-            ev.append(_ev("daily_bars", label, {"close": last, "ma": fast}, f"close{'高于' if delta > 0 else '不高于'}均线 {delta:+d}"))
+            ev.append(_ev("indicator_registry", label, {"close": last, "ma": fast}, f"close{'高于' if delta > 0 else '不高于'}均线 {delta:+d}"))
 
         if ma5 is not None and ma20 is not None:
             score += 10 if ma5 > ma20 else -10
-            ev.append(_ev("daily_bars", "ma5_vs_ma20", {"ma5": ma5, "ma20": ma20}, "均线排列"))
+            ev.append(_ev("indicator_registry", "ma5_vs_ma20", {"ma5": ma5, "ma20": ma20}, "均线排列"))
 
         if vr is not None:
             delta = 10 if vr > 1.2 else (-10 if vr < 0.8 else 0)
             score += delta
-            ev.append(_ev("daily_bars", "volume_ratio", vr, f"量比评分 {delta:+d}"))
+            ev.append(_ev("indicator_registry", "volume_ratio", vr, f"量比评分 {delta:+d}"))
         else:
-            ev.append(_ev("daily_bars", "volume_ratio", None, "量比缺失，不计分"))
+            ev.append(_ev("indicator_registry", "volume_ratio", None, "量比缺失，不计分"))
 
         if len(close) >= 21:
             ret20 = (last / float(close.iloc[-21]) - 1) * 100
@@ -89,17 +104,15 @@ def _technical(df) -> Dict[str, Any]:
             score += delta
             ev.append(_ev("daily_bars", "return_20d_pct", round(ret20, 2), f"20日收益评分 {delta:+d}"))
 
-        # MACD 用真实收盘价现算，不依赖模型输出
-        if len(close) >= 35:
-            ema12 = close.ewm(span=12, adjust=False).mean()
-            ema26 = close.ewm(span=26, adjust=False).mean()
-            dif = ema12 - ema26
-            dea = dif.ewm(span=9, adjust=False).mean()
-            delta = 10 if float(dif.iloc[-1]) > float(dea.iloc[-1]) else -10
+        dif = _num((macd_result.details or {}).get("dif"))
+        dea = _num((macd_result.details or {}).get("dea"))
+        if dif is not None and dea is not None:
+            delta = 10 if dif > dea else -10
             score += delta
-            ev.append(_ev("daily_bars", "macd_dif_vs_dea",
-                          {"dif": round(float(dif.iloc[-1]), 4), "dea": round(float(dea.iloc[-1]), 4)},
-                          f"MACD 评分 {delta:+d}"))
+            ev.append(_ev("indicator_registry", "macd_dif_vs_dea",
+                          {"dif": round(dif, 4), "dea": round(dea, 4)}, f"MACD 评分 {delta:+d}"))
+        else:
+            ev.append(_ev("indicator_registry", "macd_dif_vs_dea", None, "MACD 无数据，不计分"))
     except Exception as exc:
         ev.append(_ev("daily_bars", "error", str(exc)[:200], "技术面计算失败，保持中性"))
         score = NEUTRAL

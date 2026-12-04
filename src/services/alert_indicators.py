@@ -10,6 +10,15 @@ from typing import Any, Dict, Optional
 
 import pandas as pd
 
+from .indicator_registry import (
+    REGISTRY,
+    atr_series,
+    cci_series,
+    kdj_frame,
+    macd_frame,
+    rsi_series,
+)
+
 
 TECHNICAL_ALERT_TYPES = frozenset({
     "ma_price_cross",
@@ -17,7 +26,16 @@ TECHNICAL_ALERT_TYPES = frozenset({
     "macd_cross",
     "kdj_cross",
     "cci_threshold",
+    "multi_factor_t",
 })
+T_DIRECTIONS = frozenset({"positive", "negative"})
+MULTI_FACTOR_WEIGHTS = {
+    "trend": 12,
+    "momentum": 12,
+    "volume": 8,
+    "volatility": 8,
+    "orderbook": 10,
+}
 
 ABOVE_BELOW_DIRECTIONS = frozenset({"above", "below"})
 CROSS_DIRECTIONS = frozenset({"bullish_cross", "bearish_cross"})
@@ -85,6 +103,18 @@ def normalize_indicator_parameters(alert_type: str, parameters: Dict[str, Any]) 
             "threshold": _finite_float(parameters.get("threshold"), "threshold"),
         }
         return _ensure_required_bars_fetchable(alert_type, normalized)
+    if alert_type == "multi_factor_t":
+        normalized = {
+            "direction": _direction(parameters.get("direction"), T_DIRECTIONS, default="positive"),
+            "score_threshold": _float_in_range(
+                parameters.get("score_threshold", 70), "score_threshold", minimum=50.0, maximum=95.0
+            ),
+            "ma_window": _int_in_range(parameters.get("ma_window"), "ma_window", default=20),
+            "rsi_period": _int_in_range(parameters.get("rsi_period"), "rsi_period", default=12),
+            "volume_window": _int_in_range(parameters.get("volume_window"), "volume_window", default=20),
+            "atr_period": _int_in_range(parameters.get("atr_period"), "atr_period", default=14),
+        }
+        return _ensure_required_bars_fetchable(alert_type, normalized)
     raise ValueError(f"unsupported technical alert_type: {alert_type}")
 
 
@@ -99,6 +129,13 @@ def compute_required_bars(alert_type: str, params: Dict[str, Any]) -> int:
         return int(params["period"]) + int(params["k_period"]) + int(params["d_period"]) + 1
     if alert_type == "cci_threshold":
         return int(params["period"]) + 1
+    if alert_type == "multi_factor_t":
+        return max(
+            int(params["ma_window"]),
+            int(params["rsi_period"]) + 1,
+            int(params["volume_window"]),
+            int(params["atr_period"]) + 1,
+        )
     raise ValueError(f"unsupported technical alert_type: {alert_type}")
 
 
@@ -112,6 +149,9 @@ def threshold_for_indicator(alert_type: str, params: Dict[str, Any]) -> Optional
         return float(params["threshold"])
     if alert_type in {"macd_cross", "kdj_cross"}:
         return 0.0
+    if alert_type == "multi_factor_t":
+        threshold = float(params["score_threshold"])
+        return threshold if params.get("direction") == "positive" else 100.0 - threshold
     return None
 
 
@@ -122,10 +162,13 @@ def evaluate_indicator_alert(
     df: Any,
     *,
     now: Optional[datetime] = None,
+    quote: Optional[Any] = None,
 ) -> IndicatorEvaluation:
     columns = ("close",)
     if alert_type in {"kdj_cross", "cci_threshold"}:
         columns = ("high", "low", "close")
+    if alert_type == "multi_factor_t":
+        columns = ("high", "low", "close", "volume")
 
     try:
         normalized = normalize_ohlcv(df, required_columns=columns, now=now)
@@ -172,6 +215,8 @@ def evaluate_indicator_alert(
         return _evaluate_kdj(stock_code, params, normalized)
     if alert_type == "cci_threshold":
         return _evaluate_cci(stock_code, params, normalized)
+    if alert_type == "multi_factor_t":
+        return _evaluate_multi_factor_t(stock_code, params, normalized, quote=quote)
     raise ValueError(f"unsupported technical alert_type: {alert_type}")
 
 
@@ -241,7 +286,7 @@ def _evaluate_rsi(stock_code: str, params: Dict[str, Any], df: pd.DataFrame) -> 
     period = int(params["period"])
     threshold = float(params["threshold"])
     direction = str(params["direction"])
-    rsi = _calculate_rsi(df["close"], period)
+    rsi = rsi_series(df["close"], period)
     latest = _latest_timestamp(df)
     prev_value, curr_value = float(rsi.iloc[-2]), float(rsi.iloc[-1])
     if not all(isfinite(value) for value in (prev_value, curr_value)):
@@ -267,11 +312,8 @@ def _evaluate_macd(stock_code: str, params: Dict[str, Any], df: pd.DataFrame) ->
     slow_period = int(params["slow_period"])
     signal_period = int(params["signal_period"])
     direction = str(params["direction"])
-    ema_fast = df["close"].ewm(span=fast_period, adjust=False).mean()
-    ema_slow = df["close"].ewm(span=slow_period, adjust=False).mean()
-    dif = ema_fast - ema_slow
-    dea = dif.ewm(span=signal_period, adjust=False).mean()
-    delta = dif - dea
+    frame = macd_frame(df["close"], fast_period, slow_period, signal_period)
+    delta = frame["delta"]
     latest = _latest_timestamp(df)
     prev_delta, curr_delta = float(delta.iloc[-2]), float(delta.iloc[-1])
     if not all(isfinite(value) for value in (prev_delta, curr_delta)):
@@ -297,13 +339,7 @@ def _evaluate_kdj(stock_code: str, params: Dict[str, Any], df: pd.DataFrame) -> 
     k_period = int(params["k_period"])
     d_period = int(params["d_period"])
     direction = str(params["direction"])
-    lowest_low = df["low"].rolling(window=period).min()
-    highest_high = df["high"].rolling(window=period).max()
-    denominator = highest_high - lowest_low
-    rsv = ((df["close"] - lowest_low) / denominator.mask(denominator == 0) * 100).fillna(50)
-    k_value = rsv.ewm(alpha=1 / k_period, adjust=False).mean()
-    d_value = k_value.ewm(alpha=1 / d_period, adjust=False).mean()
-    delta = k_value - d_value
+    delta = kdj_frame(df["high"], df["low"], df["close"], period, k_period, d_period)["delta"]
     latest = _latest_timestamp(df)
     prev_delta, curr_delta = float(delta.iloc[-2]), float(delta.iloc[-1])
     if not all(isfinite(value) for value in (prev_delta, curr_delta)):
@@ -328,13 +364,7 @@ def _evaluate_cci(stock_code: str, params: Dict[str, Any], df: pd.DataFrame) -> 
     period = int(params["period"])
     threshold = float(params["threshold"])
     direction = str(params["direction"])
-    typical_price = (df["high"] + df["low"] + df["close"]) / 3
-    tp_ma = typical_price.rolling(window=period).mean()
-    mean_deviation = typical_price.rolling(window=period).apply(
-        lambda values: float(abs(values - values.mean()).mean()),
-        raw=False,
-    )
-    cci = (typical_price - tp_ma) / (0.015 * mean_deviation.mask(mean_deviation == 0))
+    cci = cci_series(df["high"], df["low"], df["close"], period)
     latest = _latest_timestamp(df)
     prev_value, curr_value = float(cci.iloc[-2]), float(cci.iloc[-1])
     if not all(isfinite(value) for value in (prev_value, curr_value)):
@@ -349,6 +379,112 @@ def _evaluate_cci(stock_code: str, params: Dict[str, Any], df: pd.DataFrame) -> 
     return IndicatorEvaluation(
         status="triggered" if triggered else "not_triggered",
         observed_value=curr_value,
+        threshold=threshold,
+        message=message,
+        data_timestamp=latest,
+    )
+
+
+def _evaluate_multi_factor_t(
+    stock_code: str,
+    params: Dict[str, Any],
+    df: pd.DataFrame,
+    *,
+    quote: Optional[Any],
+) -> IndicatorEvaluation:
+    """多因子做T观察：趋势/动量/量能/波动/五档失衡的确定性评分。
+
+    仅输出观察分数和证据，不构成买卖建议；盘口缺失时按中性 0 处理，不编造五档数据。
+    """
+    direction = str(params["direction"])
+    threshold = float(threshold_for_indicator("multi_factor_t", params) or 50.0)
+    latest = _latest_timestamp(df)
+
+    def _finite(value: Any) -> Optional[float]:
+        try:
+            number = float(value)
+            return number if isfinite(number) else None
+        except (TypeError, ValueError):
+            return None
+
+    ma_result = REGISTRY.compute("ma", df, {"window": params["ma_window"]})
+    rsi_result = REGISTRY.compute("rsi", df, {"period": params["rsi_period"]})
+    volume_result = REGISTRY.compute("volume_ratio", df, {"window": params["volume_window"]})
+    atr_result = REGISTRY.compute("atr", df, {"period": params["atr_period"]})
+    orderbook_result = REGISTRY.compute("orderbook_imbalance", None, {}, context=quote or {})
+
+    last_close = _finite(df["close"].iloc[-1]) if "close" in df else None
+    ma_value = _finite(ma_result.value)
+    rsi_value = _finite(rsi_result.value)
+    volume_ratio = _finite(volume_result.value)
+    atr_pct = _finite((atr_result.details or {}).get("atr_pct"))
+    imbalance = _finite(orderbook_result.value)
+
+    score = 50.0
+    notes: list[str] = []
+    daily_available = 0
+
+    if last_close is not None and ma_value is not None:
+        factor = 1 if last_close > ma_value else -1
+        score += factor * MULTI_FACTOR_WEIGHTS["trend"]
+        daily_available += 1
+        notes.append(f"趋势{'+' if factor > 0 else '-'}{MULTI_FACTOR_WEIGHTS['trend']}")
+    else:
+        notes.append("趋势缺失+0")
+
+    if rsi_value is not None:
+        factor = 1 if rsi_value <= 35 else (-1 if rsi_value >= 65 else 0)
+        score += factor * MULTI_FACTOR_WEIGHTS["momentum"]
+        daily_available += 1
+        notes.append(f"动量{factor * MULTI_FACTOR_WEIGHTS['momentum']:+d}")
+    else:
+        notes.append("动量缺失+0")
+
+    if volume_ratio is not None:
+        factor = 1 if volume_ratio > 1.2 else (-1 if volume_ratio < 0.8 else 0)
+        score += factor * MULTI_FACTOR_WEIGHTS["volume"]
+        daily_available += 1
+        notes.append(f"量能{factor * MULTI_FACTOR_WEIGHTS['volume']:+d}")
+    else:
+        notes.append("量能缺失+0")
+
+    if atr_pct is not None:
+        factor = 1 if 0.015 <= atr_pct <= 0.05 else -1
+        score += factor * MULTI_FACTOR_WEIGHTS["volatility"]
+        daily_available += 1
+        notes.append(f"波动{factor * MULTI_FACTOR_WEIGHTS['volatility']:+d}")
+    else:
+        notes.append("波动缺失+0")
+
+    if imbalance is not None:
+        factor = 1 if imbalance > 0.10 else (-1 if imbalance < -0.10 else 0)
+        score += factor * MULTI_FACTOR_WEIGHTS["orderbook"]
+        notes.append(f"盘口{factor * MULTI_FACTOR_WEIGHTS['orderbook']:+d}")
+    else:
+        notes.append("盘口缺失+0(中性)")
+
+    if direction == "negative":
+        score = 100.0 - score
+    score = round(max(0.0, min(100.0, score)), 1)
+
+    if daily_available < 2:
+        return IndicatorEvaluation(
+            status="degraded",
+            observed_value=score,
+            threshold=threshold,
+            message=f"{stock_code} 多因子观察数据不足（日线因子 {daily_available}/4）：{', '.join(notes)}",
+            data_timestamp=latest,
+        )
+
+    triggered = score >= threshold if direction == "positive" else score <= threshold
+    label = "偏多T观察" if direction == "positive" else "偏空T观察"
+    message = (
+        f"{stock_code} {label} score={score:.1f} threshold={threshold:.1f}; "
+        f"{', '.join(notes)}；仅为工具化观察，不构成投资建议"
+    )
+    return IndicatorEvaluation(
+        status="triggered" if triggered else "not_triggered",
+        observed_value=score,
         threshold=threshold,
         message=message,
         data_timestamp=latest,
@@ -409,14 +545,8 @@ def _float_in_range(
 
 
 def _calculate_rsi(close: pd.Series, period: int) -> pd.Series:
-    delta = close.diff()
-    gain = delta.where(delta > 0, 0)
-    loss = -delta.where(delta < 0, 0)
-    # 使用 Wilder's EMA / SMMA 口径，不使用 rolling SMA。
-    avg_gain = gain.ewm(alpha=1 / period, adjust=False).mean()
-    avg_loss = loss.ewm(alpha=1 / period, adjust=False).mean()
-    rs = avg_gain / avg_loss
-    return (100 - (100 / (1 + rs))).fillna(50)
+    # 兼容既有测试入口；公式统一由 IndicatorRegistry 提供。
+    return rsi_series(close, period)
 
 
 def _crossed_threshold(prev_value: float, curr_value: float, threshold: float, direction: str) -> bool:

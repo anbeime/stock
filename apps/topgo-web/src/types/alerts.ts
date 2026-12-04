@@ -10,6 +10,7 @@ export type AlertType =
   | 'macd_cross'
   | 'kdj_cross'
   | 'cci_threshold'
+  | 'multi_factor_t'
   | 'portfolio_stop_loss'
   | 'portfolio_concentration'
   | 'portfolio_drawdown'
@@ -18,7 +19,8 @@ export type AlertType =
   | 'market_light_score_drop';
 export type AlertSeverity = 'info' | 'warning' | 'critical';
 export type AlertTargetScope = 'single_symbol' | 'watchlist' | 'portfolio_holdings' | 'portfolio_account' | 'market';
-export type AlertDirection = 'above' | 'below' | 'up' | 'down' | 'bullish_cross' | 'bearish_cross';
+export type AlertDirection = 'above' | 'below' | 'up' | 'down' | 'bullish_cross' | 'bearish_cross' | 'positive' | 'negative';
+export type MultiFactorTDirection = 'positive' | 'negative';
 export type PortfolioStopLossMode = 'near' | 'breach';
 export type MarketRegion = 'cn' | 'hk' | 'us';
 export type MarketLightStatus = 'yellow' | 'red';
@@ -38,6 +40,10 @@ export interface AlertRuleParameters {
   signalPeriod?: number;
   kPeriod?: number;
   dPeriod?: number;
+  scoreThreshold?: number;
+  maWindow?: number;
+  volumeWindow?: number;
+  atrPeriod?: number;
   mode?: PortfolioStopLossMode;
   statuses?: MarketLightStatus[];
   minDrop?: number;
