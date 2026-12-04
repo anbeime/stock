@@ -18,7 +18,7 @@ import logging
 import time
 from threading import RLock
 from dataclasses import dataclass, field
-from typing import Optional, Dict, Any, Union
+from typing import Optional, Dict, Any, Union, List
 from enum import Enum
 
 logger = logging.getLogger(__name__)
@@ -149,6 +149,12 @@ class UnifiedRealtimeQuote:
     high: Optional[float] = None            # 最高价
     low: Optional[float] = None             # 最低价
     pre_close: Optional[float] = None       # 昨收价
+
+    # === 盘口五档（仅新浪/腾讯/pytdx 等逐笔源提供；数量统一为股）===
+    bid_prices: Optional[List[float]] = None   # 买一~买五价
+    bid_volumes: Optional[List[float]] = None  # 买一~买五量（股）
+    ask_prices: Optional[List[float]] = None   # 卖一~卖五价
+    ask_volumes: Optional[List[float]] = None  # 卖一~卖五量（股）
     
     # === 估值指标（仅东财等全量接口有）===
     pe_ratio: Optional[float] = None        # 市盈率(动态)
@@ -175,6 +181,7 @@ class UnifiedRealtimeQuote:
             'price', 'change_pct', 'change_amount', 'volume', 'amount',
             'volume_ratio', 'turnover_rate', 'amplitude',
             'open_price', 'high', 'low', 'pre_close',
+            'bid_prices', 'bid_volumes', 'ask_prices', 'ask_volumes',
             'pe_ratio', 'pb_ratio', 'total_mv', 'circ_mv',
             'change_60d', 'high_52w', 'low_52w'
         ]

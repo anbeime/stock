@@ -34,6 +34,10 @@ class StockQuote(BaseModel):
     prev_close: Optional[float] = Field(None, description="昨收价")
     volume: Optional[float] = Field(None, description="成交量（股）")
     amount: Optional[float] = Field(None, description="成交额（元）")
+    bid_prices: Optional[List[float]] = Field(None, description="买一~买五价（数据源不含盘口时为 null）")
+    bid_volumes: Optional[List[float]] = Field(None, description="买一~买五量（股）")
+    ask_prices: Optional[List[float]] = Field(None, description="卖一~卖五价")
+    ask_volumes: Optional[List[float]] = Field(None, description="卖一~卖五量（股）")
     update_time: Optional[str] = Field(None, description="更新时间")
     
     model_config = ConfigDict(json_schema_extra={

@@ -498,6 +498,10 @@ def get_stock_quote(stock_code: str) -> StockQuote:
             prev_close=result.get("prev_close"),
             volume=result.get("volume"),
             amount=result.get("amount"),
+            bid_prices=result.get("bid_prices"),
+            bid_volumes=result.get("bid_volumes"),
+            ask_prices=result.get("ask_prices"),
+            ask_volumes=result.get("ask_volumes"),
             update_time=result.get("update_time")
         )
         

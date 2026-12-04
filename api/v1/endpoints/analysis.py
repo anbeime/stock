@@ -582,6 +582,17 @@ def _handle_async_analysis_batch(
     )
 
 
+def _six_dimensions_for_response(stock_code: str):
+    """六维确定性评分挂到分析响应；数据源异常时 fail-open，不影响主分析。"""
+    try:
+        from src.services.six_dimension_score import compute_six_dimensions
+
+        return compute_six_dimensions(stock_code)
+    except Exception as exc:
+        logger.warning("[六维评分] %s 计算失败(fail-open): %s", stock_code, exc)
+        return None
+
+
 def _handle_sync_analysis(
     stock_code: str,
     request: AnalyzeRequest,
@@ -638,6 +649,7 @@ def _handle_sync_analysis(
             stock_name=result.get("stock_name"),
             report=report.model_dump() if report else None,
             diagnostic_summary=result.get("diagnostic_summary"),
+            six_dimensions=_six_dimensions_for_response(result.get("stock_code", stock_code)),
             created_at=datetime.now().isoformat()
         )
 
@@ -1402,6 +1414,7 @@ def get_analysis_status(task_id: str) -> TaskStatus:
                         query_id=task_id,
                         stock_code=display_stock_code,
                     ),
+                    six_dimensions=_six_dimensions_for_response(display_stock_code),
                     created_at=record.created_at.isoformat() if record.created_at else datetime.now().isoformat()
                 ),
                 error=None,

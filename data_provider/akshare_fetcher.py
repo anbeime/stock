@@ -1341,6 +1341,12 @@ class AkshareFetcher(BaseFetcher):
                 high=safe_float(fields[4]),
                 low=safe_float(fields[5]),
                 pre_close=pre_close,
+                # 新浪五档：10/11 起量价交替（买一量/买一价 ... 买五量/买五价），
+                # 20/21 起为卖一量/卖一价 ... 卖五量/卖五价；字段 6/7 是冗余的当前买一/卖一价。
+                bid_prices=[v for v in (safe_float(fields[i]) for i in (11, 13, 15, 17, 19)) if v is not None],
+                bid_volumes=[v for v in (safe_float(fields[i]) for i in (10, 12, 14, 16, 18)) if v is not None],
+                ask_prices=[v for v in (safe_float(fields[i]) for i in (21, 23, 25, 27, 29)) if v is not None],
+                ask_volumes=[v for v in (safe_float(fields[i]) for i in (20, 22, 24, 26, 28)) if v is not None],
             )
             
             logger.info(
@@ -1493,6 +1499,11 @@ class AkshareFetcher(BaseFetcher):
                 pb_ratio=safe_float(fields[46]) if len(fields) > 46 else None,  # 市净率
                 circ_mv=safe_float(fields[44]) * 100000000 if len(fields) > 44 and fields[44] else None,  # 流通市值(亿->元)
                 total_mv=safe_float(fields[45]) * 100000000 if len(fields) > 45 and fields[45] else None,  # 总市值(亿->元)
+                # 腾讯五档：9~18 买一~买五价量交替，19~28 卖一~卖五；量单位为手，统一换算为股。
+                bid_prices=[v for v in (safe_float(fields[i]) for i in (9, 11, 13, 15, 17)) if v is not None],
+                bid_volumes=[v * 100 for v in (safe_float(fields[i]) for i in (10, 12, 14, 16, 18)) if v is not None],
+                ask_prices=[v for v in (safe_float(fields[i]) for i in (19, 21, 23, 25, 27)) if v is not None],
+                ask_volumes=[v * 100 for v in (safe_float(fields[i]) for i in (20, 22, 24, 26, 28)) if v is not None],
             )
             
             logger.info(

@@ -10,7 +10,7 @@
 3. 定义异步任务队列相关模型
 """
 
-from typing import Optional, List, Any, Literal
+from typing import Optional, List, Any, Dict, Literal
 from enum import Enum
 
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator
@@ -168,6 +168,28 @@ class MarketReviewAccepted(BaseModel):
     )
 
 
+class DimensionScore(BaseModel):
+    """单一维度分值（由确定性规则计算，LLM 不参与打分）"""
+
+    score: float = Field(..., ge=0, le=100, description="0-100 分；无数据维度为中性 50")
+    evidence: List[Dict[str, Any]] = Field(default_factory=list, description="计分依据：数据源/字段/真实值/说明")
+
+
+class SixDimensionScore(BaseModel):
+    """六维诊股结构化评分（tech/fund/news/basic/industry/risk）"""
+
+    score: float = Field(..., ge=0, le=100, description="加权总分")
+    tech: DimensionScore = Field(..., description="技术面")
+    fund: DimensionScore = Field(..., description="资金面")
+    news: DimensionScore = Field(..., description="消息面")
+    basic: DimensionScore = Field(..., description="基本面")
+    industry: DimensionScore = Field(..., description="行业面")
+    risk: DimensionScore = Field(..., description="风险面")
+    evidence: List[Dict[str, Any]] = Field(default_factory=list, description="各维度证据扁平汇总，含 dimension 标签")
+    source: str = Field(..., description="评分规则版本")
+    computed_at: str = Field(..., description="计算时间")
+
+
 class AnalysisResultResponse(BaseModel):
     """分析结果响应模型"""
     
@@ -177,6 +199,7 @@ class AnalysisResultResponse(BaseModel):
     stock_name: Optional[str] = Field(None, description="股票名称")
     report: Optional[Any] = Field(None, description="分析报告")
     diagnostic_summary: Optional[Any] = Field(None, description="运行诊断摘要")
+    six_dimensions: Optional[SixDimensionScore] = Field(None, description="六维确定性评分（无数据源覆盖时中性并标注）")
     created_at: str = Field(..., description="创建时间")
     
     model_config = ConfigDict(json_schema_extra={

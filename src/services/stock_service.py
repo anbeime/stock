@@ -49,7 +49,26 @@ class StockService:
             if quote is None:
                 logger.warning(f"获取 {stock_code} 实时行情失败")
                 return None
-            
+
+            # 东财/efinance 快照源不含盘口五档，向新浪/腾讯逐笔源补一次。
+            # 两者均失败时保持 None，不影响主报价；pytdx 端口在部分环境不可达，故不纳入同步链路。
+            if not getattr(quote, "bid_prices", None):
+                try:
+                    from data_provider.akshare_fetcher import AkshareFetcher
+
+                    probe = AkshareFetcher()
+                    for src in ("sina", "tencent"):
+                        levels = probe.get_realtime_quote(stock_code, source=src)
+                        if levels is not None and getattr(levels, "bid_prices", None):
+                            quote.bid_prices = levels.bid_prices
+                            quote.bid_volumes = levels.bid_volumes
+                            quote.ask_prices = levels.ask_prices
+                            quote.ask_volumes = levels.ask_volumes
+                            logger.info(f"[五档] {stock_code} 由 {src} 补齐盘口")
+                            break
+                except Exception as e:
+                    logger.debug(f"[五档] {stock_code} 补盘口跳过: {e}")
+
             # UnifiedRealtimeQuote 是 dataclass，使用 getattr 安全访问字段
             # 字段映射: UnifiedRealtimeQuote -> API 响应
             # - code -> stock_code
@@ -75,6 +94,10 @@ class StockService:
                 "prev_close": getattr(quote, "pre_close", None),
                 "volume": getattr(quote, "volume", None),
                 "amount": getattr(quote, "amount", None),
+                "bid_prices": getattr(quote, "bid_prices", None),
+                "bid_volumes": getattr(quote, "bid_volumes", None),
+                "ask_prices": getattr(quote, "ask_prices", None),
+                "ask_volumes": getattr(quote, "ask_volumes", None),
                 "update_time": datetime.now().isoformat(),
             }
             
@@ -103,13 +126,11 @@ class StockService:
             历史行情数据字典
             
         Raises:
-            ValueError: 当 period 不是 daily 时抛出（weekly/monthly 暂未实现）
+            ValueError: 当 period 不是 daily/weekly/monthly 时抛出
         """
-        # 验证 period 参数，只支持 daily
-        if period != "daily":
+        if period not in ("daily", "weekly", "monthly"):
             raise ValueError(
-                f"暂不支持 '{period}' 周期，目前仅支持 'daily'。"
-                "weekly/monthly 聚合功能将在后续版本实现。"
+                f"不支持 '{period}' 周期，仅支持 daily/weekly/monthly。"
             )
         
         try:
@@ -117,12 +138,27 @@ class StockService:
             from data_provider.base import DataFetcherManager
             
             manager = DataFetcherManager()
-            df, source = manager.get_daily_data(stock_code, days=days)
+            # 周/月线由日线重采样得到，需多取日线以覆盖足够的周/月根数。
+            # get_daily_data 内部按 days*2 个自然日回看，这里按周 7 / 月 30 天放大，上限 450。
+            fetch_days = days
+            if period == "weekly":
+                fetch_days = min(days * 7, 450)
+            elif period == "monthly":
+                fetch_days = min(days * 30, 450)
+            df, source = manager.get_daily_data(stock_code, days=fetch_days)
             
             if df is None or df.empty:
                 logger.warning(f"获取 {stock_code} 历史数据失败")
                 return {"stock_code": stock_code, "period": period, "data": []}
             
+            df = self._resample_history(df, period)
+            if df is None or df.empty:
+                logger.warning(f"{stock_code} {period} 重采样后无数据")
+                return {"stock_code": stock_code, "period": period, "data": []}
+            if period != "daily" and len(df) > days:
+                # days 在周/月线下解释为「最近 N 根 K 线」
+                df = df.tail(days)
+
             # 获取股票名称
             stock_name = manager.get_stock_name(stock_code)
             
@@ -160,6 +196,56 @@ class StockService:
             logger.error(f"获取历史数据失败: {e}", exc_info=True)
             return {"stock_code": stock_code, "period": period, "data": []}
     
+    @staticmethod
+    def _resample_history(df, period: str):
+        """将日线 DataFrame 重采样为周/月线（OHLC 聚合 + 涨跌幅重算）。
+
+        日线列：date/open/high/low/close/volume/amount/pct_chg。
+        周线桶按 ISO 周（周五为标签日），月线桶按自然月（月末为标签日），
+        避免依赖 pandas 版本相关的 resample freq 别名。
+        """
+        if period == "daily":
+            return df
+        try:
+            import pandas as pd
+
+            out = df.copy()
+            out["date"] = pd.to_datetime(out["date"], errors="coerce")
+            out = out.dropna(subset=["date"]).sort_values("date")
+            if out.empty:
+                return out
+
+            if period == "weekly":
+                buckets = out["date"].dt.to_period("W").apply(lambda p: p.end_time.normalize())
+            else:
+                buckets = out["date"].dt.to_period("M").apply(lambda p: p.end_time.normalize())
+            available = set(out.columns)
+            out = out.assign(_bucket=buckets).groupby("_bucket", as_index=False)
+
+            agg_spec = {
+                "open": "first",
+                "high": "max",
+                "low": "min",
+                "close": "last",
+            }
+            for col in ("volume", "amount"):
+                if col in available:
+                    agg_spec[col] = "sum"
+            result = out.agg(agg_spec).rename(columns={"_bucket": "date"})
+            result = result.sort_values("date").reset_index(drop=True)
+
+            # pct_chg 不能对日涨跌幅求和：按相邻周期收盘价重算，首根用周期内首开->末收。
+            closes = result["close"].astype(float)
+            pct = closes.pct_change() * 100
+            if len(result):
+                first_open = float(result.iloc[0]["open"]) if result.iloc[0]["open"] else 0.0
+                pct.iloc[0] = ((float(result.iloc[0]["close"]) / first_open) - 1) * 100 if first_open else 0.0
+            result["pct_chg"] = pct
+            return result
+        except Exception as e:
+            logger.error(f"重采样 {period} 失败: {e}", exc_info=True)
+            return df
+
     def _get_placeholder_quote(self, stock_code: str) -> Dict[str, Any]:
         """
         获取占位行情数据（用于测试）
