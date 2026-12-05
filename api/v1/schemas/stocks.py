@@ -38,7 +38,12 @@ class StockQuote(BaseModel):
     bid_volumes: Optional[List[float]] = Field(None, description="买一~买五量（股）")
     ask_prices: Optional[List[float]] = Field(None, description="卖一~卖五价")
     ask_volumes: Optional[List[float]] = Field(None, description="卖一~卖五量（股）")
-    update_time: Optional[str] = Field(None, description="更新时间")
+    update_time: Optional[str] = Field(None, description="行情数据时点（provider 真实成交时间，非本地请求时间）")
+    data_time: Optional[str] = Field(None, description="行情数据时点，与 update_time 同义；新增字段优先使用")
+    fetched_at: Optional[str] = Field(None, description="本系统抓取时间（UTC）")
+    is_stale: Optional[bool] = Field(None, description="数据是否陈旧（数据时点距抓取超过缓存 TTL）")
+    stale_seconds: Optional[int] = Field(None, description="数据时点距抓取的秒数")
+    source: Optional[str] = Field(None, description="行情数据源")
     
     model_config = ConfigDict(json_schema_extra={
         "example": {
@@ -53,7 +58,12 @@ class StockQuote(BaseModel):
             "prev_close": 1785.00,
             "volume": 10000000,
             "amount": 18000000000,
-            "update_time": "2024-01-01T15:00:00"
+            "update_time": "2024-01-01T15:00:00+08:00",
+            "data_time": "2024-01-01T15:00:00+08:00",
+            "fetched_at": "2024-01-01T15:00:05+00:00",
+            "is_stale": False,
+            "stale_seconds": 5,
+            "source": "tushare"
         }
     })
 

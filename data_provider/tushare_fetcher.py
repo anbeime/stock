@@ -698,6 +698,42 @@ class TushareFetcher(BaseFetcher):
 
         return None
     
+    @staticmethod
+    def _provider_timestamp_from_row(row: Any) -> Optional[str]:
+        """从 TUSHARE 原始行提取真实行情时间（date + time），绝不编造。
+
+        TUSHARE Pro 的 quotation/旧版 get_realtime_quotes 会返回 trade_date/date
+        与 time/trade_time 字段，这是 provider 侧的真实成交时点。缺少任一字段
+        时返回 None，交由上层标记为未知，不允许用本地时间冒充。
+        """
+        if row is None:
+            return None
+        try:
+            date_value = row.get('date') if hasattr(row, 'get') else getattr(row, 'date', None)
+            time_value = row.get('time') if hasattr(row, 'get') else getattr(row, 'time', None)
+            if date_value is None and hasattr(row, 'get'):
+                date_value = row.get('trade_date') or row.get('trade_time')
+            if time_value is None and hasattr(row, 'get'):
+                time_value = row.get('trade_time')
+            if date_value is None or time_value is None:
+                return None
+            date_text = str(date_value).strip()
+            time_text = str(time_value).strip()
+            if not date_text or not time_text:
+                return None
+            # pandas.Timestamp 格式 "2026-12-04 00:00:00" 或 "2026-12-04"
+            date_text = date_text[:10]
+            if len(date_text) == 8 and date_text.isdigit():  # 20261204
+                date_text = f"{date_text[:4]}-{date_text[4:6]}-{date_text[6:]}"
+            if " " in time_text:
+                time_text = time_text.split()[-1]  # "2026-12-04 15:36:00" -> "15:36:00"
+            time_text = time_text[:8]
+            if len(date_text) != 10 or len(time_text) != 8:
+                return None
+            return f"{date_text}T{time_text}+08:00"
+        except Exception:
+            return None
+
     def get_realtime_quote(self, stock_code: str) -> Optional[UnifiedRealtimeQuote]:
         """
         获取实时行情
@@ -757,6 +793,7 @@ class TushareFetcher(BaseFetcher):
                     pe_ratio=safe_float(row.get('pe')),
                     pb_ratio=safe_float(row.get('pb')),
                     total_mv=safe_float(row.get('total_mv')),
+                    provider_timestamp=self._provider_timestamp_from_row(row),
                 )
         except Exception as e:
             # 仅记录调试日志，不报错，继续尝试降级
@@ -800,6 +837,7 @@ class TushareFetcher(BaseFetcher):
                 low=safe_float(row['low']),
                 open_price=safe_float(row['open']),
                 pre_close=pre_close,
+                provider_timestamp=self._provider_timestamp_from_row(row),
             )
 
         except Exception as e:

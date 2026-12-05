@@ -306,6 +306,11 @@ def _handle_get_realtime_quote(stock_code: str) -> dict:
         "circ_mv": quote.circ_mv,
         "change_60d": quote.change_60d,
         "source": quote.source.value if hasattr(quote.source, 'value') else str(quote.source),
+        # 数据时点元数据：防止 LLM 把盘后/周末旧数据当成实时行情叙述。
+        "data_time": getattr(quote, "provider_timestamp", None),
+        "fetched_at": getattr(quote, "fetched_at", None),
+        "is_stale": getattr(quote, "is_stale", None),
+        "stale_seconds": getattr(quote, "stale_seconds", None),
     }
 
 

@@ -98,7 +98,14 @@ class StockService:
                 "bid_volumes": getattr(quote, "bid_volumes", None),
                 "ask_prices": getattr(quote, "ask_prices", None),
                 "ask_volumes": getattr(quote, "ask_volumes", None),
-                "update_time": datetime.now().isoformat(),
+                # 数据时点：优先 provider 真实成交时间；无则明确置 None。
+                # 禁止用 datetime.now() 冒充行情时间——周末/盘后会让旧数据显示为"刚刚更新"。
+                "update_time": getattr(quote, "provider_timestamp", None),
+                "data_time": getattr(quote, "provider_timestamp", None),
+                "fetched_at": getattr(quote, "fetched_at", None),
+                "is_stale": getattr(quote, "is_stale", None),
+                "stale_seconds": getattr(quote, "stale_seconds", None),
+                "source": getattr(getattr(quote, "source", None), "value", None),
             }
             
         except ImportError:
@@ -266,7 +273,12 @@ class StockService:
             "high": None,
             "low": None,
             "prev_close": None,
-            "volume": None,
-            "amount": None,
-            "update_time": datetime.now().isoformat(),
-        }
+                "volume": None,
+                "amount": None,
+                "update_time": None,
+                "data_time": None,
+                "fetched_at": None,
+                "is_stale": None,
+                "stale_seconds": None,
+                "source": "placeholder",
+            }

@@ -36,6 +36,11 @@ export interface StockQuote {
   askPrices?: number[] | null;
   askVolumes?: number[] | null;
   updateTime?: string | null;
+  dataTime?: string | null;
+  fetchedAt?: string | null;
+  isStale?: boolean | null;
+  staleSeconds?: number | null;
+  source?: string | null;
 }
 
 export interface QuantStatus {

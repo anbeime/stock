@@ -8,9 +8,16 @@ interface OrderBookPanelProps {
 }
 
 const TEXT = {
-  zh: { title: '五档盘口', loading: '正在读取五档行情...', empty: '当前数据源未返回五档', bid: '买', ask: '卖', price: '价格', volume: '数量', update: '更新', noVolume: '-' },
-  en: { title: 'Level-2 order book', loading: 'Loading order book...', empty: 'No level-2 quote from the current source', bid: 'Bid', ask: 'Ask', price: 'Price', volume: 'Volume', update: 'Updated', noVolume: '-' },
-  ko: { title: '5단계 호가', loading: '호가 불러오는 중...', empty: '현재 데이터 소스에 호가가 없습니다', bid: '매수', ask: '매도', price: '가격', volume: '수량', update: '갱신', noVolume: '-' },
+  zh: { title: '五档盘口', loading: '正在读取五档行情...', empty: '当前数据源未返回五档', bid: '买', ask: '卖', price: '价格', volume: '数量', update: '数据时点', noVolume: '-', stale: '非实时', staleTip: '当前为收盘/盘后数据，非实时行情', unknownTime: '数据源未提供时点' },
+  en: { title: 'Level-2 order book', loading: 'Loading order book...', empty: 'No level-2 quote from the current source', bid: 'Bid', ask: 'Ask', price: 'Price', volume: 'Volume', update: 'Data as of', noVolume: '-', stale: 'Delayed', staleTip: 'Closing/post-market data, not live', unknownTime: 'Provider timestamp unavailable' },
+  ko: { title: '5단계 호가', loading: '호가 불러오는 중...', empty: '현재 데이터 소스에 호가가 없습니다', bid: '매수', ask: '매도', price: '가격', volume: '수량', update: '데이터 시점', noVolume: '-', stale: '지연', staleTip: '종가/장마감 데이터로 실시간이 아닙니다', unknownTime: '데이터 시점 미제공' },
+};
+
+const formatDataTime = (value: string | null | undefined): string => {
+  if (!value) return '-';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  return date.toLocaleString('zh-CN', { hour12: false });
 };
 
 const formatNumber = (value: number | null | undefined, digits = 2): string => {
@@ -97,7 +104,15 @@ export const OrderBookPanel: React.FC<OrderBookPanelProps> = ({ code }) => {
           </div>
 
           <div className="border-y border-subtle py-1 text-center text-[11px] text-muted-text">
-            {text.update}: {quote.updateTime || '-'}
+            <div>{text.update}: {quote.dataTime || quote.updateTime ? formatDataTime(quote.dataTime || quote.updateTime) : text.unknownTime}</div>
+            <div className="mt-0.5 flex items-center justify-center gap-2">
+              {quote.source ? <span className="text-muted-text">{quote.source}</span> : null}
+              {quote.isStale ? (
+                <span className="rounded bg-warning/10 px-1.5 py-0.5 text-warning" title={text.staleTip}>
+                  {text.stale}
+                </span>
+              ) : null}
+            </div>
           </div>
 
           <div className="space-y-1">

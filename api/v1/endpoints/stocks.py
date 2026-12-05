@@ -502,7 +502,12 @@ def get_stock_quote(stock_code: str) -> StockQuote:
             bid_volumes=result.get("bid_volumes"),
             ask_prices=result.get("ask_prices"),
             ask_volumes=result.get("ask_volumes"),
-            update_time=result.get("update_time")
+            update_time=result.get("update_time"),
+            data_time=result.get("data_time"),
+            fetched_at=result.get("fetched_at"),
+            is_stale=result.get("is_stale"),
+            stale_seconds=result.get("stale_seconds"),
+            source=result.get("source")
         )
         
     except HTTPException:
